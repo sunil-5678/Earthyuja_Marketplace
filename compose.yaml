@@ -1,0 +1,20 @@
+services:
+  database:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: fieldwork
+      POSTGRES_USER: ${POSTGRES_USER:-fieldwork}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - fieldwork-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fieldwork} -d fieldwork"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  fieldwork-data:

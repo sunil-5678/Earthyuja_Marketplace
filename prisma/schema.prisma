@@ -1,0 +1,398 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Role {
+  ADMIN
+  RESTAURANT
+  RESTAURANT_OWNER
+  BRANCH_MANAGER
+  KITCHEN_MANAGER
+  VENDOR
+}
+
+enum SignupKind {
+  RESTAURANT
+  VENDOR
+}
+
+enum SignupStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum PriceValueType {
+  FIXED
+  PERCENTAGE
+}
+
+enum OrderStatus {
+  PENDING_ASSIGNMENT
+  PENDING_APPROVAL
+  ASSIGNED
+  AVAILABILITY_REPORTED
+  PARTIALLY_AVAILABLE
+  REASSIGNED
+  DISPATCHED
+  RECEIVED
+  CLOSED
+  CANCELLED
+}
+
+enum AvailabilityStatus {
+  UNREVIEWED
+  AVAILABLE
+  UNAVAILABLE
+}
+
+enum ProductRequestStatus {
+  PENDING
+  APPROVED
+}
+
+model Restaurant {
+  id              String             @id @default(cuid())
+  name            String
+  location        String             @default("")
+  phone           String             @default("")
+  email           String?
+  createdAt       DateTime           @default(now())
+  kitchens        Kitchen[]
+  branches        Branch[]
+  users           User[]
+  assignments     VendorAssignment[]
+  orders          Order[]
+  productRequests ProductRequest[]
+}
+
+model Branch {
+  id           String             @id @default(cuid())
+  name         String
+  location     String             @default("")
+  isDefault    Boolean            @default(false)
+  restaurantId String
+  restaurant   Restaurant         @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  kitchens     Kitchen[]
+  users        User[]
+  assignments  VendorAssignment[]
+  orders       Order[]
+  priceRules   PriceRule[]
+  createdAt    DateTime           @default(now())
+
+  @@unique([restaurantId, name])
+  @@index([restaurantId])
+}
+
+model Kitchen {
+  id           String             @id @default(cuid())
+  name         String
+  restaurantId String
+  restaurant   Restaurant         @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  branchId     String?
+  branch       Branch?            @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  assignments  VendorAssignment[]
+  orders       Order[]
+  users        User[]
+
+  @@unique([branchId, name])
+  @@index([restaurantId])
+  @@index([branchId])
+}
+
+model Vendor {
+  id             String             @id @default(cuid())
+  name           String
+  location       String             @default("")
+  phone          String             @default("")
+  email          String?
+  createdAt      DateTime           @default(now())
+  users          User[]
+  assignments    VendorAssignment[]
+  orderItems     OrderItem[]
+  assignedOrders Order[]            @relation("AssignedOrders")
+  products       VendorProduct[]
+}
+
+model User {
+  id                      String               @id @default(cuid())
+  name                    String
+  username                String?              @unique
+  email                   String?              @unique
+  phone                   String?
+  passwordHash            String
+  role                    Role
+  mustChangePassword      Boolean              @default(false)
+  restaurantId            String?
+  restaurant              Restaurant?          @relation(fields: [restaurantId], references: [id], onDelete: SetNull)
+  vendorId                String?
+  vendor                  Vendor?              @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  branchId                String?
+  branch                  Branch?              @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  kitchenId               String?
+  kitchen                 Kitchen?             @relation(fields: [kitchenId], references: [id], onDelete: SetNull)
+  createdOrders           Order[]              @relation("OrderCreator")
+  approvedOrders          Order[]              @relation("OrderApprover")
+  availabilityReports     AvailabilityReport[]
+  auditEvents             AuditEvent[]
+  revisions               OrderRevision[]      @relation("RevisionActor")
+  productRequests         ProductRequest[]     @relation("ProductRequestCreator")
+  reviewedProductRequests ProductRequest[]     @relation("ProductRequestReviewer")
+  notifications           Notification[]
+  reviewedSignups         SignupRequest[]      @relation("SignupReviewer")
+  approvedSignup          SignupRequest?       @relation("SignupApprovedUser")
+  createdAt               DateTime             @default(now())
+  updatedAt               DateTime             @updatedAt
+
+  @@index([restaurantId, role])
+  @@index([vendorId, role])
+  @@index([branchId, role])
+  @@index([kitchenId, role])
+  @@index([phone])
+}
+
+model SignupRequest {
+  id             String       @id @default(cuid())
+  kind           SignupKind
+  name           String
+  businessName   String
+  location       String
+  phone          String
+  email          String?
+  username       String?
+  passwordHash   String
+  status         SignupStatus @default(PENDING)
+  reviewerId     String?
+  reviewedBy     User?        @relation("SignupReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  approvedUserId String?      @unique
+  approvedUser   User?        @relation("SignupApprovedUser", fields: [approvedUserId], references: [id], onDelete: SetNull)
+  reviewedAt     DateTime?
+  reviewNote     String       @default("")
+  createdAt      DateTime     @default(now())
+
+  @@index([status, createdAt])
+  @@index([phone])
+}
+
+model ProductCategory {
+  id         String      @id @default(cuid())
+  name       String      @unique
+  products   Product[]
+  priceRules PriceRule[]
+  createdAt  DateTime    @default(now())
+}
+
+model Product {
+  id              String             @id @default(cuid())
+  name            String             @unique
+  unit            String
+  emoji           String             @default("🥬")
+  season          String             @default("Year-round")
+  active          Boolean            @default(true)
+  categoryId      String?
+  category        ProductCategory?   @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  assignments     VendorAssignment[]
+  orderItems      OrderItem[]
+  productRequests ProductRequest[]
+  vendorProducts  VendorProduct[]
+  priceRules      PriceRule[]
+
+  @@index([categoryId, active])
+}
+
+model VendorProduct {
+  id        String   @id @default(cuid())
+  vendorId  String
+  vendor    Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  price     Decimal  @db.Decimal(10, 2)
+  active    Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  @@unique([vendorId, productId])
+  @@index([productId, active])
+  @@index([vendorId, active])
+}
+
+model PriceRule {
+  id            String           @id @default(cuid())
+  branchId      String
+  branch        Branch           @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  categoryId    String?
+  category      ProductCategory? @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  productId     String?
+  product       Product?         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  marginType    PriceValueType   @default(FIXED)
+  marginValue   Decimal          @default(0) @db.Decimal(10, 2)
+  discountType  PriceValueType   @default(FIXED)
+  discountValue Decimal          @default(0) @db.Decimal(10, 2)
+  updatedAt     DateTime         @updatedAt
+  createdAt     DateTime         @default(now())
+
+  @@index([branchId, categoryId, productId])
+}
+
+model VendorAssignment {
+  id           String     @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  branchId     String?
+  branch       Branch?    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  kitchenId    String?
+  kitchen      Kitchen?   @relation(fields: [kitchenId], references: [id], onDelete: Cascade)
+  productId    String?
+  product      Product?   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  vendorId     String
+  vendor       Vendor     @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  createdAt    DateTime   @default(now())
+
+  @@index([restaurantId, branchId, kitchenId, productId])
+  @@index([vendorId])
+}
+
+model Order {
+  id               String          @id @default(cuid())
+  reference        String          @unique
+  restaurantId     String
+  restaurant       Restaurant      @relation(fields: [restaurantId], references: [id])
+  branchId         String?
+  branch           Branch?         @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  kitchenId        String
+  kitchen          Kitchen         @relation(fields: [kitchenId], references: [id])
+  createdById      String
+  createdBy        User            @relation("OrderCreator", fields: [createdById], references: [id])
+  approvedById     String?
+  approvedBy       User?           @relation("OrderApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedAt       DateTime?
+  assignedVendorId String?
+  assignedVendor   Vendor?         @relation("AssignedOrders", fields: [assignedVendorId], references: [id], onDelete: SetNull)
+  status           OrderStatus     @default(PENDING_ASSIGNMENT)
+  items            OrderItem[]
+  auditEvents      AuditEvent[]
+  revisions        OrderRevision[]
+  notifications    Notification[]
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@index([restaurantId, createdAt])
+  @@index([branchId, status, createdAt])
+  @@index([assignedVendorId, status])
+  @@index([status, createdAt])
+}
+
+model OrderItem {
+  id                  String               @id @default(cuid())
+  orderId             String
+  order               Order                @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId           String
+  product             Product              @relation(fields: [productId], references: [id])
+  productName         String?
+  productUnit         String?
+  productEmoji        String?
+  vendorId            String?
+  vendor              Vendor?              @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  vendorPrice         Decimal?             @db.Decimal(10, 2)
+  marginType          PriceValueType?
+  marginValue         Decimal?             @db.Decimal(10, 2)
+  discountType        PriceValueType?
+  discountValue       Decimal?             @db.Decimal(10, 2)
+  unitPrice           Decimal?             @db.Decimal(10, 2)
+  quantity            Decimal              @db.Decimal(10, 2)
+  note                String               @default("")
+  availability        AvailabilityStatus   @default(UNREVIEWED)
+  unavailableNote     String               @default("")
+  availabilityReports AvailabilityReport[]
+
+  @@unique([orderId, productId])
+  @@index([vendorId, availability])
+  @@index([orderId, productId])
+}
+
+model AvailabilityReport {
+  id           String    @id @default(cuid())
+  orderItemId  String
+  orderItem    OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  reportedById String
+  reportedBy   User      @relation(fields: [reportedById], references: [id])
+  available    Boolean
+  note         String    @default("")
+  createdAt    DateTime  @default(now())
+
+  @@index([orderItemId, createdAt])
+}
+
+model AuditEvent {
+  id        String   @id @default(cuid())
+  orderId   String?
+  order     Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  actorId   String?
+  actor     User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action    String
+  details   String   @default("")
+  createdAt DateTime @default(now())
+
+  @@index([orderId, createdAt])
+  @@index([actorId, createdAt])
+}
+
+model OrderRevision {
+  id        String   @id @default(cuid())
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actorId   String?
+  actor     User?    @relation("RevisionActor", fields: [actorId], references: [id], onDelete: SetNull)
+  snapshot  Json
+  createdAt DateTime @default(now())
+
+  @@index([orderId, createdAt])
+}
+
+model ProductRequest {
+  id           String               @id @default(cuid())
+  name         String
+  unit         String
+  note         String               @default("")
+  status       ProductRequestStatus @default(PENDING)
+  restaurantId String
+  restaurant   Restaurant           @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  branchId     String?
+  kitchenId    String?
+  createdById  String
+  createdBy    User                 @relation("ProductRequestCreator", fields: [createdById], references: [id])
+  reviewedById String?
+  reviewedBy   User?                @relation("ProductRequestReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  productId    String?
+  product      Product?             @relation(fields: [productId], references: [id], onDelete: SetNull)
+  notification Notification?
+  createdAt    DateTime             @default(now())
+  reviewedAt   DateTime?
+
+  @@index([restaurantId, status, createdAt])
+  @@index([createdById, createdAt])
+}
+
+model Notification {
+  id               String          @id @default(cuid())
+  userId           String
+  user             User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productRequestId String?         @unique
+  productRequest   ProductRequest? @relation(fields: [productRequestId], references: [id], onDelete: SetNull)
+  orderId          String?
+  order            Order?          @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  eventType        String          @default("GENERAL")
+  title            String
+  message          String
+  readAt           DateTime?
+  createdAt        DateTime        @default(now())
+
+  @@index([userId, readAt, createdAt])
+  @@index([orderId, createdAt])
+}

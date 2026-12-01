@@ -1,0 +1,32 @@
+{
+  "name": "earthyuja-vegetable-supply",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=16.13.0 <17"
+  },
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1",
+    "db:generate": "prisma generate",
+    "db:push": "prisma db push",
+    "db:seed": "prisma db seed",
+    "db:setup": "prisma generate && prisma db push && prisma db seed"
+  },
+  "prisma": {
+    "seed": "node prisma/seed.js"
+  },
+  "dependencies": {
+    "@prisma/client": "4.16.2",
+    "bcryptjs": "2.4.3",
+    "next": "13.4.19",
+    "next-auth": "4.24.15",
+    "react": "18.2.0",
+    "react-dom": "18.2.0",
+    "zod": "3.22.4"
+  },
+  "devDependencies": {
+    "prisma": "4.16.2"
+  }
+}
