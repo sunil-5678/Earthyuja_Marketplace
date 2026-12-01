@@ -5,13 +5,15 @@ Earthyuja is a full-stack SaaS MVP for restaurant vegetable ordering, vendor coo
 For the complete product overview, role workflows, features, technical stack, setup instructions, API map, current limitations, and messaging-cost planning assumptions, see [PROJECT_DOCUMENTATION.md](./PROJECT_DOCUMENTATION.md).
 Download the formatted guide as [EARTHYUJA_PROJECT_DOCUMENTATION.pdf](./EARTHYUJA_PROJECT_DOCUMENTATION.pdf).
 
-## Important runtime and security warning
+## Runtime and deployment notes
 
-This workspace is intentionally pinned to legacy Next.js 13.4.19 so it can run with Node.js 16.13 as requested. That Next.js release has known critical security advisories. The development and start scripts bind to `127.0.0.1`, but **do not expose this app to the internet, a shared network, or real customer data**. Node.js 16 is also end-of-life. Upgrade Node.js and Next.js to supported patched releases before any shared or production deployment.
+- The project targets Node.js 22.x and Next.js 16.4.6 (Pages Router). Keep Next.js and other dependencies patched.
+- The application is still an evolving MVP and has not had a full production security review. Start with a protected Vercel preview and a separate staging database; do not use real customer data until access controls, monitoring, rate limiting, and operational procedures are reviewed.
+- Never commit `.env`. Rotate database credentials and session secrets if exposed.
 
 ## Requirements
 
-- Node.js 16.13.x
+- Node.js 22.x
 - A Neon PostgreSQL project, or another PostgreSQL 12+ database
 - npm 8 or newer
 
@@ -48,7 +50,17 @@ This workspace is intentionally pinned to legacy Next.js 13.4.19 so it can run w
 
    Open `http://localhost:3000`.
 
-If you already set up the database before a later app update, apply schema additions with `npm run db:push` before starting the app. This updates the schema without rerunning the demo seed.
+If you already set up the database before a later app update, apply schema additions with `npm run db:push` before starting the app. This updates the schema without rerunning the demo seed. For Vercel, configure `DATABASE_URL`, `DIRECT_URL`, `NEXTAUTH_SECRET`, and `NEXTAUTH_URL` in the project environment settings. Use a separate Neon branch/database for Preview deployments and apply schema changes to it deliberately; do not run the demo seed against production.
+
+## Vercel preview deployment
+
+1. Push the project to a private GitHub repository and import it in Vercel as a Next.js project.
+2. Set the Vercel Node.js version to **22.x**. The project engine range is also pinned to `22.x`.
+3. Configure `DATABASE_URL` (Neon pooled URL), `DIRECT_URL` (Neon direct URL), `NEXTAUTH_SECRET` (unique secret), and `NEXTAUTH_URL` (the deployment's stable HTTPS URL). Set values separately for Preview and Production; use a separate Neon branch/database for Preview.
+4. Apply the Prisma schema to the selected staging database deliberately from a local terminal configured with its connection values. Do not run `npm run db:setup` or seed demo accounts against Production.
+5. Push a non-production Git branch first and test signup, authentication, order approval, vendor dispatch, restaurant receipt confirmation, and admin close-out before considering Production.
+
+The `postinstall` script generates Prisma Client during Vercel's dependency installation. Do not put database schema pushes in the Vercel build command.
 
 The same `SEED_PASSWORD` works for the seeded accounts:
 

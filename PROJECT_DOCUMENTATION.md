@@ -185,14 +185,14 @@ OTP is not currently enabled. Adding it requires choosing whether it is for phon
 
 | Layer | Technology |
 |---|---|
-| Web application | Next.js 13.4.19 Pages Router |
-| UI | React 18.2, JavaScript, CSS |
+| Web application | Next.js 16.4.6 Pages Router |
+| UI | React 19.3, JavaScript, CSS |
 | Authentication | NextAuth 4 credentials provider |
 | Password hashing | bcryptjs |
 | Input validation | Zod |
 | Database | PostgreSQL (configured for Neon; another PostgreSQL 12+ database can be used) |
 | ORM / schema | Prisma 4.16.2 |
-| Runtime pinned for this workspace | Node.js 16.13.x |
+| Runtime pinned for this workspace | Node.js 22.x |
 
 The application has Next.js API routes for authentication, accounts, products, kitchens, partner administration, routing, orders, availability, product requests, and notifications.
 
@@ -218,7 +218,7 @@ The application has Next.js API routes for authentication, accounts, products, k
 
 ### Requirements
 
-- Node.js 16.13.x (required by the current package engine range)
+- Node.js 22.x (required by the current package engine range)
 - npm 8 or newer
 - Neon PostgreSQL, or another PostgreSQL 12+ database
 
@@ -342,8 +342,8 @@ npm run db:setup     # Generate client, push schema, and seed
 
 ## 13. Current limitations and production readiness
 
-- The project is an MVP and currently targets local use.
-- **Security warning:** this workspace uses Next.js 13.4.19 and Node.js 16, which are outdated and have known security/support concerns. The app binds to `127.0.0.1`, but that does not make an outdated stack safe for public deployment. Do not expose it to the internet or use real customer data until the runtime/framework are upgraded and security review is completed.
+- The project is an evolving MVP. It targets Node.js 22.x and Next.js 16.4.6 (Pages Router).
+- **Deployment caution:** the application has not had a full production security review. Begin with a protected Vercel Preview deployment and a separate staging database. Do not use real customer data until access controls, monitoring, rate limiting, and operational procedures have been reviewed.
 - Restaurant/vendor self-signup and admin approval are implemented. Phone/email invitation delivery and password recovery are not implemented. Manager accounts are provisioned by an owner/branch manager with a temporary password and forced change on first sign-in.
 - WhatsApp, SMS, and external delivery receipts are not connected. All application notifications are in-app only.
 - Delivery management, contract prices, payments, and automatic accounting are not implemented.
