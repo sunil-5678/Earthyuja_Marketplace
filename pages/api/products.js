@@ -12,7 +12,7 @@ export default async function handler(req, res) {
   try {
     const products = await prisma.product.findMany({
       where: { active: true },
-      include: { category: { select: { id: true, name: true } } },
+      include: { category: { select: { id: true, name: true, emoji: true, imageUrl: true } } },
       orderBy: [{ category: { name: "asc" } }, { name: "asc" }]
     });
     return res.status(200).json({ products });

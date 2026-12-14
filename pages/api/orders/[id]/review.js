@@ -44,6 +44,7 @@ export default async function handler(req, res) {
     if (order.branchId) {
       try {
         pricedItems = await buildPricedItems({
+          restaurantId: order.restaurantId,
           branchId: order.branchId,
           vendorId: vendor.id,
           items: order.items.map(item => ({
@@ -56,7 +57,7 @@ export default async function handler(req, res) {
       } catch (error) {
         if (error.message && (
           error.message.includes("not in this vendor's active price list")
-          || error.message.startsWith("Admin pricing is not configured")
+          || error.message.startsWith("Vendor margin is not configured")
         )) return badRequest(res, error.message);
         throw error;
       }

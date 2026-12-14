@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { signOut } from "next-auth/react";
 
 const navByRole = {
-  ADMIN: [["Overview", "◫"], ["Signups", "♙"], ["Orders", "▤"], ["Vegetable requests", "♧"], ["Vegetable catalog", "🥬"], ["Categories & pricing", "$"], ["Vendor routing", "↗"], ["Restaurants & vendors", "♙"]],
+  ADMIN: [["Overview", "◫"], ["Signups", "♙"], ["Orders", "▤"], ["Vegetable requests", "♧"], ["Product catalog", "🥬"], ["Categories", "♧"], ["Pricing", "$"], ["Vendor routing", "↗"], ["Restaurants & vendors", "♙"]],
   RESTAURANT: [["Overview", "◫"], ["New order", "+"], ["Order history", "▤"], ["Vegetable requests", "♧"], ["Kitchen intelligence", "✳"]],
-  RESTAURANT_OWNER: [["Overview", "◫"], ["New order", "+"], ["Order history", "▤"], ["Vegetable requests", "♧"], ["Kitchen intelligence", "✳"], ["Branches & kitchens", "⌂"]],
-  BRANCH_MANAGER: [["Overview", "◫"], ["New order", "+"], ["Order history", "▤"], ["Vegetable requests", "♧"], ["Kitchen management", "⌂"]],
+  RESTAURANT_OWNER: [["Overview", "◫"], ["New order", "+"], ["Order history", "▤"], ["Vegetable requests", "♧"], ["Kitchen intelligence", "✳"], ["Branches", "⌂"], ["Kitchens", "♧"]],
+  BRANCH_MANAGER: [["Overview", "◫"], ["New order", "+"], ["Order history", "▤"], ["Vegetable requests", "♧"], ["Kitchens", "♧"]],
   KITCHEN_MANAGER: [["Overview", "◫"], ["New order", "+"], ["Order history", "▤"], ["Vegetable requests", "♧"], ["Kitchen intelligence", "✳"]],
   VENDOR: [["Overview", "◫"], ["Orders", "▤"], ["Products & prices", "$"]]
 };
@@ -56,6 +56,30 @@ function Panel({ title, subtitle, action, children, className = "" }) {
   );
 }
 
+function CatalogImage({ imageUrl, emoji, label, className = "" }) {
+  return <span className={`catalog-image ${className}`} aria-label={label} role="img">
+    {imageUrl
+      ? <img src={imageUrl} alt="" loading="lazy" />
+      : emoji
+        ? <span className="catalog-image-emoji" aria-hidden="true">{emoji}</span>
+        : <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><circle cx="9" cy="10" r="1.5" /><path d="m5 17 4-4 3 3 3-4 4 5" /></svg>}
+  </span>;
+}
+
+function QuantityControl({ label, value, disabled, onChange, className = "" }) {
+  const parsedValue = Number(value);
+  const numericValue = Number.isFinite(parsedValue) ? parsedValue : 0;
+  function adjustQuantity(amount) {
+    onChange(Math.max(0, Number((numericValue + amount).toFixed(2))), "step");
+  }
+
+  return <div className={`quantity-control ${className}`}>
+    <button type="button" className="quantity-step-button" disabled={disabled || numericValue <= 0} onClick={event => { event.stopPropagation(); adjustQuantity(-1); }} aria-label={`Decrease ${label} quantity`}>−</button>
+    <input className="qty-input" type="number" min="0.1" step="0.1" disabled={disabled} value={value} onChange={event => onChange(event.target.value, "manual")} aria-label={`${label} quantity`} />
+    <button type="button" className="quantity-step-button" disabled={disabled} onClick={event => { event.stopPropagation(); adjustQuantity(1); }} aria-label={`Increase ${label} quantity`}>+</button>
+  </div>;
+}
+
 function Stat({ title, value, note, icon }) {
   return <div className="stat-card"><div className="stat-top">{title}<span className="stat-icon">{icon}</span></div><div className="stat-value">{value}</div><div className="stat-note">{note}</div></div>;
 }
@@ -68,6 +92,15 @@ function quantityText(item) {
   return `${item.product.name} ${item.quantity} ${item.product.unit}`;
 }
 
+function routingSelectionKey(routeForm, categoryId) {
+  return JSON.stringify([
+    routeForm.restaurantId,
+    routeForm.branchId || null,
+    routeForm.kitchenId || null,
+    categoryId
+  ]);
+}
+
 export default function FieldworkApp({ user }) {
   const [page, setPage] = useState("Overview");
   const [orders, setOrders] = useState([]);
@@ -78,6 +111,8 @@ export default function FieldworkApp({ user }) {
   const [showNotifications, setShowNotifications] = useState(false);
   const [restaurantKitchens, setRestaurantKitchens] = useState([]);
   const [directory, setDirectory] = useState({ restaurants: [], vendors: [], users: [] });
+  const [partnerSearch, setPartnerSearch] = useState({ restaurants: "", vendors: "", users: "" });
+  const [collapsedPartnerTables, setCollapsedPartnerTables] = useState({ restaurants: false, vendors: false, users: false });
   const [assignments, setAssignments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -91,27 +126,32 @@ export default function FieldworkApp({ user }) {
   const [orderFilter, setOrderFilter] = useState("ALL");
   const [search, setSearch] = useState("");
   const [assignmentSelections, setAssignmentSelections] = useState({});
+  const [categoryVendorSelections, setCategoryVendorSelections] = useState({});
   const [productSearch, setProductSearch] = useState("");
+  const [orderCategoryId, setOrderCategoryId] = useState("");
   const [kitchenId, setKitchenId] = useState("");
   const [selected, setSelected] = useState({});
+  const [cartOpen, setCartOpen] = useState(false);
   const [editingOrder, setEditingOrder] = useState(null);
   const [routeForm, setRouteForm] = useState({ restaurantId: "", branchId: "", kitchenId: "", productId: "", vendorId: "" });
-  const [directoryForm, setDirectoryForm] = useState({ type: "restaurant", name: "", kitchens: "" });
+  const [directoryForm, setDirectoryForm] = useState({ type: "restaurant", name: "", phone: "", kitchens: "" });
   const [userForm, setUserForm] = useState({ role: "RESTAURANT", name: "", email: "", password: "", organizationId: "" });
-  const [catalogForm, setCatalogForm] = useState({ name: "", unit: "kg", emoji: "🥬", season: "Year-round" });
+  const [catalogForm, setCatalogForm] = useState({ name: "", unit: "kg", emoji: "🥬", imageUrl: "", season: "Year-round", categoryId: "" });
   const [editingProductId, setEditingProductId] = useState("");
+  const [imageUploading, setImageUploading] = useState("");
   const [requestForm, setRequestForm] = useState({ name: "", unit: "kg", note: "" });
   const [signupRequests, setSignupRequests] = useState([]);
   const [branches, setBranches] = useState([]);
   const [branchCount, setBranchCount] = useState(0);
-  const [priceData, setPriceData] = useState({ branches: [], categories: [], products: [], rules: [] });
+  const [priceData, setPriceData] = useState({ branches: [], categories: [], products: [], restaurants: [], vendors: [], rules: [], margins: [] });
   const [vendorProducts, setVendorProducts] = useState([]);
-  const [categoryForm, setCategoryForm] = useState({ name: "" });
-  const [priceForm, setPriceForm] = useState({ branchId: "", scope: "default", scopeId: "", marginType: "FIXED", marginValue: "0", discountType: "FIXED", discountValue: "0" });
+  const [categoryForm, setCategoryForm] = useState({ id: "", name: "", emoji: "", imageUrl: "" });
+  const [marginForm, setMarginForm] = useState({ vendorId: "", scope: "default", scopeId: "", marginType: "FIXED", marginValue: "0" });
+  const [discountForm, setDiscountForm] = useState({ restaurantId: "", level: "branch", branchId: "", scope: "default", scopeId: "", discountType: "FIXED", discountValue: "0" });
   const [vendorProductForm, setVendorProductForm] = useState({ productId: "", name: "", unit: "kg", emoji: "🥬", price: "" });
-  const [branchForm, setBranchForm] = useState({ name: "", location: "", managerName: "", username: "", temporaryPassword: "" });
-  const [branchManagerForm, setBranchManagerForm] = useState({ branchId: "", managerName: "", username: "", temporaryPassword: "" });
-  const [kitchenForm, setKitchenForm] = useState({ branchId: "", name: "", managerName: "", username: "", temporaryPassword: "" });
+  const [branchForm, setBranchForm] = useState({ name: "", location: "", managerName: "", username: "", managerPhone: "", temporaryPassword: "" });
+  const [branchManagerForm, setBranchManagerForm] = useState({ branchId: "", managerName: "", username: "", managerPhone: "", temporaryPassword: "" });
+  const [kitchenForm, setKitchenForm] = useState({ branchId: "", name: "", managerName: "", username: "", managerPhone: "", temporaryPassword: "" });
 
   const reload = useCallback(async () => {
     setError("");
@@ -156,7 +196,12 @@ export default function FieldworkApp({ user }) {
       if (signupData) setSignupRequests(signupData.requests);
       if (priceDataResponse) {
         setPriceData(priceDataResponse);
-        if (priceDataResponse.branches[0]) setPriceForm(value => ({ ...value, branchId: value.branchId || priceDataResponse.branches[0].id }));
+        setMarginForm(value => ({ ...value, vendorId: value.vendorId || priceDataResponse.vendors[0]?.id || "" }));
+        setDiscountForm(value => {
+          const restaurantId = value.restaurantId || priceDataResponse.restaurants[0]?.id || "";
+          const branchId = value.branchId || priceDataResponse.branches.find(branch => branch.restaurantId === restaurantId)?.id || "";
+          return { ...value, restaurantId, branchId };
+        });
       }
       if (vendorProductsData) setVendorProducts(vendorProductsData.products);
       if (requestData) setProductRequests(requestData.requests);
@@ -172,6 +217,32 @@ export default function FieldworkApp({ user }) {
   useEffect(() => {
     if (user.mustChangePassword) setShowPasswordForm(true);
   }, [user.mustChangePassword]);
+  useEffect(() => {
+    if (!cartOpen) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    function closeOnEscape(event) {
+      if (event.key === "Escape") setCartOpen(false);
+    }
+    window.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [cartOpen]);
+  useEffect(() => {
+    if (!mobileNav) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    function closeOnEscape(event) {
+      if (event.key === "Escape") setMobileNav(false);
+    }
+    window.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [mobileNav]);
   useEffect(() => {
     async function refreshNotifications() {
       try {
@@ -273,6 +344,15 @@ export default function FieldworkApp({ user }) {
     setSelected(current => ({ ...current, [productId]: { ...current[productId], ...patch } }));
   }
 
+  function updateQuantity(productId, quantity, source) {
+    const numericQuantity = Number(quantity);
+    const hasNumericValue = quantity !== "" && Number.isFinite(numericQuantity);
+    updateItem(productId, {
+      quantity,
+      ...(source === "step" || hasNumericValue ? { checked: numericQuantity > 0 } : {})
+    });
+  }
+
   function previousItems(forKitchenId) {
     const prior = orders.find(order => order.kitchenId === forKitchenId && !["CANCELLED"].includes(order.status));
     return Object.fromEntries((prior?.items || []).map(item => [item.productId, item]));
@@ -296,6 +376,7 @@ export default function FieldworkApp({ user }) {
         : await request("/api/orders", { method: "POST", body: JSON.stringify({ kitchenId, items }) });
       setSelected({});
       setEditingOrder(null);
+      setCartOpen(false);
       setPage("Order history");
       return body;
     }, editingOrder ? "Order updated." : "Kitchen order submitted.");
@@ -334,6 +415,13 @@ export default function FieldworkApp({ user }) {
       method: "POST",
       body: JSON.stringify({ itemId: item.id, available, note })
     }), available ? "Availability updated." : "Unavailable item reported to the admin.");
+  }
+
+  async function vendorMarkRemainingAvailable(order) {
+    await perform(() => request(`/api/orders/${order.id}/availability`, {
+      method: "POST",
+      body: JSON.stringify({ remainingAvailable: true })
+    }), "Remaining vegetables marked available.");
   }
 
   async function markOrderDispatched(order) {
@@ -382,10 +470,34 @@ export default function FieldworkApp({ user }) {
       ...routeForm,
       branchId: routeForm.branchId || null,
       kitchenId: routeForm.kitchenId || null,
+      categoryId: null,
       productId: routeForm.productId || null
     };
     await perform(() => request("/api/admin/routing", { method: "POST", body: JSON.stringify(payload) }), "Vendor routing saved.");
     setRouteForm(value => ({ ...value, kitchenId: "", productId: "" }));
+  }
+
+  async function saveCategoryAssignment(categoryId, vendorId) {
+    if (!vendorId || !routeForm.restaurantId) return;
+    const selectionKey = routingSelectionKey(routeForm, categoryId);
+    const saved = await perform(() => request("/api/admin/routing", {
+      method: "POST",
+      body: JSON.stringify({
+        restaurantId: routeForm.restaurantId,
+        branchId: routeForm.branchId || null,
+        kitchenId: routeForm.kitchenId || null,
+        categoryId,
+        productId: null,
+        vendorId
+      })
+    }), "Category vendor saved.");
+    if (saved) {
+      setCategoryVendorSelections(current => {
+        const next = { ...current };
+        delete next[selectionKey];
+        return next;
+      });
+    }
   }
 
   async function removeAssignment(id) {
@@ -395,25 +507,71 @@ export default function FieldworkApp({ user }) {
   async function saveDirectory(event) {
     event.preventDefault();
     const payload = directoryForm.type === "restaurant"
-      ? { type: "restaurant", name: directoryForm.name, kitchens: directoryForm.kitchens.split(",").map(item => item.trim()).filter(Boolean) }
-      : { type: "vendor", name: directoryForm.name };
+      ? { type: "restaurant", name: directoryForm.name, phone: directoryForm.phone, kitchens: directoryForm.kitchens.split(",").map(item => item.trim()).filter(Boolean) }
+      : { type: "vendor", name: directoryForm.name, phone: directoryForm.phone };
     await perform(() => request("/api/admin/directory", { method: "POST", body: JSON.stringify(payload) }), `${directoryForm.type === "restaurant" ? "Restaurant" : "Vendor"} added.`);
-    setDirectoryForm(value => ({ ...value, name: "", kitchens: "" }));
+    setDirectoryForm(value => ({ ...value, name: "", phone: "", kitchens: "" }));
+  }
+
+  async function uploadMedia(event, assetType, updateForm) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+        throw new Error("Choose a JPG, PNG, or WebP image.");
+      }
+      if (file.size > 5 * 1024 * 1024) throw new Error("Images must be 5 MB or smaller.");
+
+      setError("");
+      setImageUploading(assetType);
+      const signedUpload = await request("/api/admin/media/sign-upload", {
+        method: "POST",
+        body: JSON.stringify({ assetType })
+      });
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("api_key", signedUpload.apiKey);
+      formData.append("timestamp", String(signedUpload.timestamp));
+      formData.append("folder", signedUpload.folder);
+      formData.append("signature", signedUpload.signature);
+
+      const response = await fetch(`https://api.cloudinary.com/v1_1/${signedUpload.cloudName}/image/upload`, {
+        method: "POST",
+        body: formData
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error?.message || "The image could not be uploaded.");
+      if (!result.secure_url) throw new Error("Image upload succeeded without a secure image URL.");
+
+      updateForm(current => ({ ...current, imageUrl: result.secure_url }));
+      setToast("Image uploaded. Save the form to apply it.");
+    } catch (uploadError) {
+      setError(uploadError.message);
+    } finally {
+      setImageUploading("");
+      input.value = "";
+    }
   }
 
   async function saveProduct(event) {
     event.preventDefault();
     const updating = Boolean(editingProductId);
-    const payload = updating ? { id: editingProductId, ...catalogForm } : catalogForm;
+    const payload = {
+      ...(updating ? { id: editingProductId } : {}),
+      ...catalogForm,
+      imageUrl: catalogForm.imageUrl || null,
+      categoryId: catalogForm.categoryId || null
+    };
     const saved = await perform(
       () => request("/api/admin/products", {
         method: updating ? "PATCH" : "POST",
         body: JSON.stringify(payload)
       }),
-      updating ? "Vegetable updated." : "Vegetable added to the catalog."
+      updating ? "Product updated." : "Product added to the catalog."
     );
     if (saved) {
-      setCatalogForm({ name: "", unit: "kg", emoji: "🥬", season: "Year-round" });
+      setCatalogForm({ name: "", unit: "kg", emoji: "🥬", imageUrl: "", season: "Year-round", categoryId: "" });
       setEditingProductId("");
     }
   }
@@ -430,9 +588,19 @@ export default function FieldworkApp({ user }) {
 
   function editProduct(product) {
     setEditingProductId(product.id);
-    setCatalogForm({ name: product.name, unit: product.unit, emoji: product.emoji, season: product.season });
+    setCatalogForm({ name: product.name, unit: product.unit, emoji: product.emoji, imageUrl: product.imageUrl || "", season: product.season, categoryId: product.categoryId || "" });
     setError("");
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function editCategory(category) {
+    setCategoryForm({ id: category.id, name: category.name, emoji: category.emoji || "", imageUrl: category.imageUrl || "" });
+    setError("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function resetCategoryForm() {
+    setCategoryForm({ id: "", name: "", emoji: "", imageUrl: "" });
   }
 
   async function saveUser(event) {
@@ -478,28 +646,46 @@ export default function FieldworkApp({ user }) {
 
   async function saveCategory(event) {
     event.preventDefault();
+    const updating = Boolean(categoryForm.id);
+    const { id, ...fields } = categoryForm;
     const saved = await perform(() => request("/api/admin/categories", {
-      method: "POST",
-      body: JSON.stringify(categoryForm)
-    }), "Product category created.");
-    if (saved) setCategoryForm({ name: "" });
+      method: updating ? "PATCH" : "POST",
+      body: JSON.stringify({ ...(updating ? { id } : {}), ...fields, imageUrl: fields.imageUrl || null })
+    }), updating ? "Product category updated." : "Product category created.");
+    if (saved) resetCategoryForm();
   }
 
-  async function savePriceRule(event) {
+  async function saveVendorMargin(event) {
     event.preventDefault();
     const payload = {
-      branchId: priceForm.branchId,
-      categoryId: priceForm.scope === "category" ? priceForm.scopeId : null,
-      productId: priceForm.scope === "product" ? priceForm.scopeId : null,
-      marginType: priceForm.marginType,
-      marginValue: Number(priceForm.marginValue),
-      discountType: priceForm.discountType,
-      discountValue: Number(priceForm.discountValue)
+      type: "vendorMargin",
+      vendorId: marginForm.vendorId,
+      categoryId: marginForm.scope === "category" ? marginForm.scopeId : null,
+      productId: marginForm.scope === "product" ? marginForm.scopeId : null,
+      marginType: marginForm.marginType,
+      marginValue: Number(marginForm.marginValue)
     };
     await perform(() => request("/api/admin/pricing", {
       method: "POST",
       body: JSON.stringify(payload)
-    }), "Branch pricing rule saved.");
+    }), "Vendor margin saved.");
+  }
+
+  async function saveDiscountRule(event) {
+    event.preventDefault();
+    const payload = {
+      type: "discount",
+      restaurantId: discountForm.restaurantId,
+      branchId: discountForm.level === "branch" ? discountForm.branchId : null,
+      categoryId: discountForm.scope === "category" ? discountForm.scopeId : null,
+      productId: discountForm.scope === "product" ? discountForm.scopeId : null,
+      discountType: discountForm.discountType,
+      discountValue: Number(discountForm.discountValue)
+    };
+    await perform(() => request("/api/admin/pricing", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }), "Restaurant discount saved.");
   }
 
   async function saveVendorProduct(event) {
@@ -532,7 +718,7 @@ export default function FieldworkApp({ user }) {
       method: "POST",
       body: JSON.stringify(branchForm)
     }), "Branch and manager account created.");
-    if (saved) setBranchForm({ name: "", location: "", managerName: "", username: "", temporaryPassword: "" });
+    if (saved) setBranchForm({ name: "", location: "", managerName: "", username: "", managerPhone: "", temporaryPassword: "" });
   }
 
   async function createBranchManager(event) {
@@ -541,7 +727,7 @@ export default function FieldworkApp({ user }) {
       method: "POST",
       body: JSON.stringify(branchManagerForm)
     }), "Branch manager account created.");
-    if (saved) setBranchManagerForm(value => ({ ...value, managerName: "", username: "", temporaryPassword: "" }));
+    if (saved) setBranchManagerForm(value => ({ ...value, managerName: "", username: "", managerPhone: "", temporaryPassword: "" }));
   }
 
   async function createKitchen(event) {
@@ -550,7 +736,7 @@ export default function FieldworkApp({ user }) {
       method: "POST",
       body: JSON.stringify(kitchenForm)
     }), "Kitchen and manager account created.");
-    if (saved) setKitchenForm(value => ({ ...value, name: "", managerName: "", username: "", temporaryPassword: "" }));
+    if (saved) setKitchenForm(value => ({ ...value, name: "", managerName: "", username: "", managerPhone: "", temporaryPassword: "" }));
   }
 
   async function approveOrder(order) {
@@ -605,38 +791,78 @@ export default function FieldworkApp({ user }) {
     </>;
   }
 
-  function categoryAndPricing() {
-    const scopeOptions = priceForm.scope === "category" ? priceData.categories : priceData.products;
+  function categoryManagement() {
     return <>
-      {heading("Categories & pricing", "Organize shared products and configure branch-specific customer quotes.")}
+      {heading("Categories", "Organize products into shared categories for vendor routing and pricing.")}
       <div className="grid partner-grid">
-        <Panel title="Create a product category">
+        <Panel title={categoryForm.id ? "Edit product category" : "Create a product category"}>
           <form className="panel-body form-stack" onSubmit={saveCategory}>
-            <label className="field">Category name<input required minLength="2" maxLength="80" value={categoryForm.name} onChange={event => setCategoryForm({ name: event.target.value })} /></label>
-            <button className="button button-primary" disabled={busy}>Create category</button>
-          </form>
-          <div className="panel-body activity-list">{priceData.categories.map(category => <div className="activity" key={category.id}><strong>{category.name}</strong><small>{category._count?.products ?? priceData.products.filter(product => product.categoryId === category.id).length} products</small></div>)}</div>
-        </Panel>
-        <Panel title="Set branch pricing" subtitle="Customer price = vendor price + margin − discount. Product rules override category rules, which override the branch default.">
-          <form className="panel-body form-stack" onSubmit={savePriceRule}>
-            <label className="field">Branch<select required value={priceForm.branchId} onChange={event => setPriceForm(value => ({ ...value, branchId: event.target.value }))}>{priceData.branches.map(branch => <option key={branch.id} value={branch.id}>{branch.restaurant.name} · {branch.name}</option>)}</select></label>
-            <label className="field">Rule scope<select value={priceForm.scope} onChange={event => setPriceForm(value => ({ ...value, scope: event.target.value, scopeId: "" }))}><option value="default">Branch default</option><option value="category">Category</option><option value="product">Product</option></select></label>
-            {priceForm.scope !== "default" && <label className="field">{priceForm.scope === "category" ? "Category" : "Product"}<select required value={priceForm.scopeId} onChange={event => setPriceForm(value => ({ ...value, scopeId: event.target.value }))}><option value="">Select…</option>{scopeOptions.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
-            <div className="form-row">
-              <label className="field">Margin type<select value={priceForm.marginType} onChange={event => setPriceForm(value => ({ ...value, marginType: event.target.value }))}><option value="FIXED">Fixed per unit</option><option value="PERCENTAGE">Percent of vendor price</option></select></label>
-              <label className="field">Margin value<input type="number" min="0" step="0.01" required value={priceForm.marginValue} onChange={event => setPriceForm(value => ({ ...value, marginValue: event.target.value }))} /></label>
-              <label className="field">Discount type<select value={priceForm.discountType} onChange={event => setPriceForm(value => ({ ...value, discountType: event.target.value }))}><option value="FIXED">Fixed per unit</option><option value="PERCENTAGE">Percent of vendor price</option></select></label>
-              <label className="field">Discount value<input type="number" min="0" step="0.01" required value={priceForm.discountValue} onChange={event => setPriceForm(value => ({ ...value, discountValue: event.target.value }))} /></label>
+            <label className="field">Category name<input required minLength="2" maxLength="80" value={categoryForm.name} onChange={event => setCategoryForm(value => ({ ...value, name: event.target.value }))} /></label>
+            <label className="field">Emoji (optional)<input maxLength="8" value={categoryForm.emoji} onChange={event => setCategoryForm(value => ({ ...value, emoji: event.target.value }))} placeholder="Leave blank to show an empty icon" /></label>
+            <div className="media-upload-row">
+              <CatalogImage imageUrl={categoryForm.imageUrl} emoji={categoryForm.emoji} label={categoryForm.name || "Category icon"} className="media-preview" />
+              <label className={`button button-secondary ${imageUploading === "category" ? "is-disabled" : ""}`}>{imageUploading === "category" ? "Uploading…" : categoryForm.imageUrl ? "Replace photo" : "Upload photo"}<input className="media-file-input" type="file" accept="image/jpeg,image/png,image/webp" disabled={busy || Boolean(imageUploading)} onChange={event => uploadMedia(event, "category", setCategoryForm)} /></label>
+              {categoryForm.imageUrl && <button type="button" className="button button-secondary" onClick={() => setCategoryForm(value => ({ ...value, imageUrl: "" }))}>Remove photo</button>}
             </div>
-            <button className="button button-primary" disabled={busy || !priceForm.branchId || (priceForm.scope !== "default" && !priceForm.scopeId)}>Save pricing rule</button>
+            <small className="media-help">JPG, PNG, or WebP up to 5 MB. A photo takes precedence over the emoji.</small>
+            <div className="catalog-form-actions"><button className="button button-primary" disabled={busy || Boolean(imageUploading)}>{categoryForm.id ? "Save category" : "Create category"}</button>{categoryForm.id && <button type="button" className="button button-secondary" onClick={resetCategoryForm}>Cancel edit</button>}</div>
+          </form>
+          <div className="panel-body category-admin-list">{priceData.categories.map(category => <div className="category-admin-row" key={category.id}>
+            <CatalogImage imageUrl={category.imageUrl} emoji={category.emoji} label={category.name} />
+            <div><strong>{category.name}</strong><small>{category._count?.products ?? priceData.products.filter(product => product.categoryId === category.id).length} products</small></div>
+            <button type="button" className="button button-secondary button-small" onClick={() => editCategory(category)}>Edit</button>
+          </div>)}</div>
+        </Panel>
+        <Panel title="Categorize products">
+          <div className="table-wrap"><table><thead><tr><th>Product</th><th>Current category</th><th>Set category</th></tr></thead><tbody>{priceData.products.map(product => <tr key={product.id}><td>{product.name}</td><td>{product.category?.name || "Uncategorized"}</td><td><select className="inline-select" value={product.categoryId || ""} onChange={event => event.target.value && perform(() => request("/api/admin/categories", { method: "PATCH", body: JSON.stringify({ productId: product.id, categoryId: event.target.value }) }), "Product category updated.")}><option value="">Uncategorized</option>{priceData.categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></td></tr>)}</tbody></table></div>
+        </Panel>
+      </div>
+    </>;
+  }
+
+  function pricingManagement() {
+    const marginScopeOptions = marginForm.scope === "category" ? priceData.categories : priceData.products;
+    const discountScopeOptions = discountForm.scope === "category" ? priceData.categories : priceData.products;
+    const discountBranches = priceData.branches.filter(branch => branch.restaurantId === discountForm.restaurantId);
+    const scopeName = rule => rule.product?.name || rule.category?.name || "Default";
+    return <>
+      {heading("Pricing", "Set each vendor’s margin and configure restaurant or branch discounts. No kitchen-level pricing is used.")}
+      <div className="grid partner-grid">
+        <Panel title="Set vendor margin" subtitle="Margins belong to a vendor and can be overridden by category or product.">
+          <form className="panel-body form-stack" onSubmit={saveVendorMargin}>
+            <label className="field">Vendor<select required value={marginForm.vendorId} onChange={event => setMarginForm(value => ({ ...value, vendorId: event.target.value }))}><option value="">Choose vendor…</option>{priceData.vendors.map(vendor => <option key={vendor.id} value={vendor.id}>{vendor.name}</option>)}</select></label>
+            <label className="field">Margin scope<select value={marginForm.scope} onChange={event => setMarginForm(value => ({ ...value, scope: event.target.value, scopeId: "" }))}><option value="default">Vendor default</option><option value="category">Category</option><option value="product">Product</option></select></label>
+            {marginForm.scope !== "default" && <label className="field">{marginForm.scope === "category" ? "Category" : "Product"}<select required value={marginForm.scopeId} onChange={event => setMarginForm(value => ({ ...value, scopeId: event.target.value }))}><option value="">Choose…</option>{marginScopeOptions.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+            <div className="form-row">
+              <label className="field">Margin type<select value={marginForm.marginType} onChange={event => setMarginForm(value => ({ ...value, marginType: event.target.value }))}><option value="FIXED">Fixed per unit</option><option value="PERCENTAGE">Percent of vendor price</option></select></label>
+              <label className="field">Margin value<input type="number" min="0" step="0.01" required value={marginForm.marginValue} onChange={event => setMarginForm(value => ({ ...value, marginValue: event.target.value }))} /></label>
+            </div>
+            <button className="button button-primary" disabled={busy || !marginForm.vendorId || (marginForm.scope !== "default" && !marginForm.scopeId)}>Save vendor margin</button>
+          </form>
+        </Panel>
+        <Panel title="Set restaurant or branch discount" subtitle="A branch rule overrides its restaurant-wide discount. Category and product rules are available at either level.">
+          <form className="panel-body form-stack" onSubmit={saveDiscountRule}>
+            <label className="field">Restaurant<select required value={discountForm.restaurantId} onChange={event => setDiscountForm(value => {
+              const restaurantId = event.target.value;
+              return { ...value, restaurantId, branchId: priceData.branches.find(branch => branch.restaurantId === restaurantId)?.id || "" };
+            })}><option value="">Choose restaurant…</option>{priceData.restaurants.map(restaurant => <option key={restaurant.id} value={restaurant.id}>{restaurant.name}</option>)}</select></label>
+            <label className="field">Discount applies to<select value={discountForm.level} onChange={event => setDiscountForm(value => ({ ...value, level: event.target.value }))}><option value="branch">Selected branch</option><option value="restaurant">Restaurant-wide default</option></select></label>
+            {discountForm.level === "branch" && <label className="field">Branch<select required value={discountForm.branchId} onChange={event => setDiscountForm(value => ({ ...value, branchId: event.target.value }))}><option value="">Choose branch…</option>{discountBranches.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>}
+            <label className="field">Discount scope<select value={discountForm.scope} onChange={event => setDiscountForm(value => ({ ...value, scope: event.target.value, scopeId: "" }))}><option value="default">Default discount</option><option value="category">Category</option><option value="product">Product</option></select></label>
+            {discountForm.scope !== "default" && <label className="field">{discountForm.scope === "category" ? "Category" : "Product"}<select required value={discountForm.scopeId} onChange={event => setDiscountForm(value => ({ ...value, scopeId: event.target.value }))}><option value="">Choose…</option>{discountScopeOptions.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+            <div className="form-row">
+              <label className="field">Discount type<select value={discountForm.discountType} onChange={event => setDiscountForm(value => ({ ...value, discountType: event.target.value }))}><option value="FIXED">Fixed per unit</option><option value="PERCENTAGE">Percent of vendor price</option></select></label>
+              <label className="field">Discount value<input type="number" min="0" step="0.01" required value={discountForm.discountValue} onChange={event => setDiscountForm(value => ({ ...value, discountValue: event.target.value }))} /></label>
+            </div>
+            <button className="button button-primary" disabled={busy || !discountForm.restaurantId || (discountForm.level === "branch" && !discountForm.branchId) || (discountForm.scope !== "default" && !discountForm.scopeId)}>Save discount</button>
           </form>
         </Panel>
       </div>
-      <Panel className="spaced-panel" title="Categorize products">
-        <div className="table-wrap"><table><thead><tr><th>Product</th><th>Current category</th><th>Set category</th></tr></thead><tbody>{priceData.products.map(product => <tr key={product.id}><td>{product.name}</td><td>{product.category?.name || "Others"}</td><td><select className="inline-select" value={product.categoryId || ""} onChange={event => event.target.value && perform(() => request("/api/admin/categories", { method: "PATCH", body: JSON.stringify({ productId: product.id, categoryId: event.target.value }) }), "Product category updated.")}><option value="">Uncategorized</option>{priceData.categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></td></tr>)}</tbody></table></div>
+      <Panel className="spaced-panel" title="Saved vendor margins">
+        <div className="table-wrap"><table><thead><tr><th>Vendor</th><th>Scope</th><th>Margin</th></tr></thead><tbody>{priceData.margins.map(rule => <tr key={rule.id}><td>{rule.vendor.name}</td><td>{scopeName(rule)}</td><td>{rule.marginValue} {rule.marginType === "PERCENTAGE" ? "%" : "per unit"}</td></tr>)}</tbody></table>{!priceData.margins.length && <div className="empty-state">No vendor margins configured.</div>}</div>
       </Panel>
-      <Panel className="spaced-panel" title="Saved branch pricing rules">
-        <div className="table-wrap"><table><thead><tr><th>Branch</th><th>Scope</th><th>Margin</th><th>Discount</th></tr></thead><tbody>{priceData.rules.map(rule => <tr key={rule.id}><td>{rule.branch.restaurant.name} · {rule.branch.name}</td><td>{rule.product?.name || rule.category?.name || "Branch default"}</td><td>{rule.marginValue} {rule.marginType === "PERCENTAGE" ? "%" : "per unit"}</td><td>{rule.discountValue} {rule.discountType === "PERCENTAGE" ? "%" : "per unit"}</td></tr>)}</tbody></table>{!priceData.rules.length && <div className="empty-state">No pricing rules have been configured yet.</div>}</div>
+      <Panel className="spaced-panel" title="Saved restaurant and branch discounts">
+        <div className="table-wrap"><table><thead><tr><th>Restaurant</th><th>Level</th><th>Scope</th><th>Discount</th></tr></thead><tbody>{priceData.rules.map(rule => <tr key={rule.id}><td>{rule.restaurant?.name || "Unknown restaurant"}</td><td>{rule.branch?.name || "Restaurant-wide"}</td><td>{scopeName(rule)}</td><td>{rule.discountValue} {rule.discountType === "PERCENTAGE" ? "%" : "per unit"}</td></tr>)}</tbody></table>{!priceData.rules.length && <div className="empty-state">No restaurant discounts configured.</div>}</div>
       </Panel>
     </>;
   }
@@ -646,44 +872,53 @@ export default function FieldworkApp({ user }) {
       {heading("Products & prices", "Set the products your business can supply and keep your current per-unit prices up to date.")}
       <Panel title="Add or update a product price" subtitle="New products are placed in Others until the admin categorizes them.">
         <form className="panel-body form-stack" onSubmit={saveVendorProduct}>
-          <label className="field">Select a catalog product<select value={vendorProductForm.productId} onChange={event => setVendorProductForm(value => ({ ...value, productId: event.target.value }))}><option value="">Add a product not in the catalog</option>{vendorProducts.map(product => <option key={product.id} value={product.id}>{product.category?.name || "Others"} · {product.name}{product.offer ? " (listed)" : ""}</option>)}</select></label>
+          <label className="field">Select a catalog product<select value={vendorProductForm.productId} onChange={event => setVendorProductForm(value => ({ ...value, productId: event.target.value }))}><option value="">Add a product not in the catalog</option>{vendorProducts.map(product => <option key={product.id} value={product.id}>{product.category?.name || "Uncategorized"} · {product.name}{product.offer ? " (listed)" : ""}</option>)}</select></label>
           {!vendorProductForm.productId && <div className="form-row"><label className="field">New product name<input required minLength="2" maxLength="80" value={vendorProductForm.name} onChange={event => setVendorProductForm(value => ({ ...value, name: event.target.value }))} /></label><label className="field">Unit<input required maxLength="24" value={vendorProductForm.unit} onChange={event => setVendorProductForm(value => ({ ...value, unit: event.target.value }))} /></label></div>}
           <label className="field">Price per unit<input type="number" required min="0" step="0.01" value={vendorProductForm.price} onChange={event => setVendorProductForm(value => ({ ...value, price: event.target.value }))} /></label>
           <button className="button button-primary" disabled={busy}>Save product price</button>
         </form>
       </Panel>
       <Panel className="spaced-panel" title="Catalog and your offer prices">
-        <div className="table-wrap"><table><thead><tr><th>Product</th><th>Category</th><th>Unit</th><th>Your price</th><th>Status</th><th>Action</th></tr></thead><tbody>{vendorProducts.map(product => <tr key={product.id}><td>{product.name}</td><td>{product.category?.name || "Others"}</td><td>{product.unit}</td><td>{product.offer ? Number(product.offer.price).toFixed(2) : "—"}</td><td>{product.offer?.active ? "Offered" : "Not offered"}</td><td>{product.offer && <button className={`button ${product.offer.active ? "button-danger" : "button-secondary"} button-small`} disabled={busy} onClick={() => toggleVendorOffer(product)}>{product.offer.active ? "Disable" : "Enable"}</button>}</td></tr>)}</tbody></table></div>
+        <div className="table-wrap"><table><thead><tr><th>Product</th><th>Category</th><th>Unit</th><th>Your price</th><th>Status</th><th>Action</th></tr></thead><tbody>{vendorProducts.map(product => <tr key={product.id}><td>{product.name}</td><td>{product.category?.name || "Uncategorized"}</td><td>{product.unit}</td><td>{product.offer ? Number(product.offer.price).toFixed(2) : "—"}</td><td>{product.offer?.active ? "Offered" : "Not offered"}</td><td>{product.offer && <button className={`button ${product.offer.active ? "button-danger" : "button-secondary"} button-small`} disabled={busy} onClick={() => toggleVendorOffer(product)}>{product.offer.active ? "Disable" : "Enable"}</button>}</td></tr>)}</tbody></table></div>
       </Panel>
     </>;
   }
 
   function branchManagement() {
-    const canCreateKitchen = ["RESTAURANT_OWNER", "BRANCH_MANAGER"].includes(user.role);
     return <>
-      {heading("Branches & kitchens", "Manage restaurant locations and create manager logins for each kitchen.")}
+      {heading("Branches", "Manage restaurant locations and branch manager accounts.")}
       {user.role === "RESTAURANT_OWNER" && <Panel title="Create a branch" subtitle="Each branch starts with a Meal kitchen. Provide a unique username and temporary password for its manager.">
         <form className="panel-body form-stack" onSubmit={createBranch}>
           <div className="form-row"><label className="field">Branch name<input required minLength="2" value={branchForm.name} onChange={event => setBranchForm(value => ({ ...value, name: event.target.value }))} /></label><label className="field">Location<input value={branchForm.location} onChange={event => setBranchForm(value => ({ ...value, location: event.target.value }))} /></label></div>
-          <div className="form-row"><label className="field">Manager name<input required minLength="2" value={branchForm.managerName} onChange={event => setBranchForm(value => ({ ...value, managerName: event.target.value }))} /></label><label className="field">Username<input required minLength="3" value={branchForm.username} onChange={event => setBranchForm(value => ({ ...value, username: event.target.value }))} /></label><label className="field">Temporary password<input required type="password" minLength="12" value={branchForm.temporaryPassword} onChange={event => setBranchForm(value => ({ ...value, temporaryPassword: event.target.value }))} /></label></div>
+          <div className="form-row"><label className="field">Manager name<input required minLength="2" value={branchForm.managerName} onChange={event => setBranchForm(value => ({ ...value, managerName: event.target.value }))} /></label><label className="field">Username<input required minLength="3" value={branchForm.username} onChange={event => setBranchForm(value => ({ ...value, username: event.target.value }))} /></label><label className="field">Phone number<input required type="tel" minLength="8" maxLength="20" value={branchForm.managerPhone} onChange={event => setBranchForm(value => ({ ...value, managerPhone: event.target.value }))} /></label><label className="field">Temporary password<input required type="password" minLength="12" value={branchForm.temporaryPassword} onChange={event => setBranchForm(value => ({ ...value, temporaryPassword: event.target.value }))} /></label></div>
           <button className="button button-primary" disabled={busy}>Create branch</button>
         </form>
       </Panel>}
       {user.role === "RESTAURANT_OWNER" && <Panel className="spaced-panel" title="Add a manager to an existing branch" subtitle="Use this for the default branch or a branch created without its manager account.">
         <form className="panel-body form-stack" onSubmit={createBranchManager}>
           <label className="field">Branch<select required value={branchManagerForm.branchId} onChange={event => setBranchManagerForm(value => ({ ...value, branchId: event.target.value }))}><option value="">Select a branch</option>{branches.filter(branch => !branch.users?.some(account => account.role === "BRANCH_MANAGER")).map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
-          <div className="form-row"><label className="field">Manager name<input required minLength="2" value={branchManagerForm.managerName} onChange={event => setBranchManagerForm(value => ({ ...value, managerName: event.target.value }))} /></label><label className="field">Username<input required minLength="3" value={branchManagerForm.username} onChange={event => setBranchManagerForm(value => ({ ...value, username: event.target.value }))} /></label><label className="field">Temporary password<input required type="password" minLength="12" value={branchManagerForm.temporaryPassword} onChange={event => setBranchManagerForm(value => ({ ...value, temporaryPassword: event.target.value }))} /></label></div>
+          <div className="form-row"><label className="field">Manager name<input required minLength="2" value={branchManagerForm.managerName} onChange={event => setBranchManagerForm(value => ({ ...value, managerName: event.target.value }))} /></label><label className="field">Username<input required minLength="3" value={branchManagerForm.username} onChange={event => setBranchManagerForm(value => ({ ...value, username: event.target.value }))} /></label><label className="field">Phone number<input required type="tel" minLength="8" maxLength="20" value={branchManagerForm.managerPhone} onChange={event => setBranchManagerForm(value => ({ ...value, managerPhone: event.target.value }))} /></label><label className="field">Temporary password<input required type="password" minLength="12" value={branchManagerForm.temporaryPassword} onChange={event => setBranchManagerForm(value => ({ ...value, temporaryPassword: event.target.value }))} /></label></div>
           <button className="button button-primary" disabled={busy || !branchManagerForm.branchId}>Create branch manager</button>
         </form>
       </Panel>}
-      {canCreateKitchen && <Panel className="spaced-panel" title="Create a kitchen and kitchen manager">
+      <Panel className="spaced-panel" title="Your branches">
+        <div className="panel-body activity-list">{branches.map(branch => { const manager = branch.users?.find(account => account.role === "BRANCH_MANAGER"); return <div className="activity" key={branch.id}><span className="avatar">{branch.name.slice(0, 2).toUpperCase()}</span><div><strong>{branch.name}{branch.isDefault ? " · Default" : ""}</strong><small>{branch.location || "No location"} · {manager ? `${manager.name}${manager.phone ? ` · ${manager.phone}` : ""}` : "No branch manager assigned"}</small></div></div>; })}{!branches.length && <div className="empty-state">No branches found.</div>}</div>
+      </Panel>
+    </>;
+  }
+
+  function kitchenManagement() {
+    const canCreateKitchen = ["RESTAURANT_OWNER", "BRANCH_MANAGER"].includes(user.role);
+    return <>
+      {heading("Kitchens", "Manage kitchens and create kitchen manager accounts.")}
+      {canCreateKitchen && <Panel title="Create a kitchen and kitchen manager" subtitle="Choose the branch this kitchen belongs to.">
         <form className="panel-body form-stack" onSubmit={createKitchen}>
-          <div className="form-row"><label className="field">Branch<select required value={kitchenForm.branchId} disabled={user.role === "BRANCH_MANAGER"} onChange={event => setKitchenForm(value => ({ ...value, branchId: event.target.value }))}>{branches.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label><label className="field">Kitchen name<input required minLength="2" value={kitchenForm.name} onChange={event => setKitchenForm(value => ({ ...value, name: event.target.value }))} /></label><label className="field">Manager name<input required minLength="2" value={kitchenForm.managerName} onChange={event => setKitchenForm(value => ({ ...value, managerName: event.target.value }))} /></label><label className="field">Username<input required minLength="3" value={kitchenForm.username} onChange={event => setKitchenForm(value => ({ ...value, username: event.target.value }))} /></label><label className="field">Temporary password<input required type="password" minLength="12" value={kitchenForm.temporaryPassword} onChange={event => setKitchenForm(value => ({ ...value, temporaryPassword: event.target.value }))} /></label></div>
+          <div className="form-row"><label className="field">Branch<select required value={kitchenForm.branchId} disabled={user.role === "BRANCH_MANAGER"} onChange={event => setKitchenForm(value => ({ ...value, branchId: event.target.value }))}>{branches.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label><label className="field">Kitchen name<input required minLength="2" value={kitchenForm.name} onChange={event => setKitchenForm(value => ({ ...value, name: event.target.value }))} /></label><label className="field">Manager name<input required minLength="2" value={kitchenForm.managerName} onChange={event => setKitchenForm(value => ({ ...value, managerName: event.target.value }))} /></label><label className="field">Username<input required minLength="3" value={kitchenForm.username} onChange={event => setKitchenForm(value => ({ ...value, username: event.target.value }))} /></label><label className="field">Phone number<input required type="tel" minLength="8" maxLength="20" value={kitchenForm.managerPhone} onChange={event => setKitchenForm(value => ({ ...value, managerPhone: event.target.value }))} /></label><label className="field">Temporary password<input required type="password" minLength="12" value={kitchenForm.temporaryPassword} onChange={event => setKitchenForm(value => ({ ...value, temporaryPassword: event.target.value }))} /></label></div>
           <button className="button button-primary" disabled={busy || !kitchenForm.branchId}>Create kitchen</button>
         </form>
       </Panel>}
-      <Panel className="spaced-panel" title="Your branches and kitchens">
-        <div className="panel-body activity-list">{branches.map(branch => <div className="activity" key={branch.id}><span className="avatar">{branch.name.slice(0, 2).toUpperCase()}</span><div><strong>{branch.name}{branch.isDefault ? " · Default" : ""}</strong><small>{branch.location || "No location"} · {(branch.kitchens || []).map(kitchen => kitchen.name).join(", ") || "No kitchens"}</small></div></div>)}</div>
+      <Panel className="spaced-panel" title="Your kitchens">
+        <div className="panel-body activity-list">{branches.flatMap(branch => (branch.kitchens || []).map(kitchen => ({ ...kitchen, branchName: branch.name }))).map(kitchen => <div className="activity" key={kitchen.id}><span className="avatar">{kitchen.name.slice(0, 2).toUpperCase()}</span><div><strong>{kitchen.name}</strong><small>{kitchen.branchName}</small></div></div>)}{!branches.some(branch => branch.kitchens?.length) && <div className="empty-state">No kitchens found.</div>}</div>
       </Panel>
     </>;
   }
@@ -691,7 +926,7 @@ export default function FieldworkApp({ user }) {
   function dashboard() {
     if (user.role === "ADMIN") {
       const needsAttention = orders.filter(order => ["PENDING_ASSIGNMENT", "PENDING_APPROVAL", "AVAILABILITY_REPORTED", "DISPATCHED", "RECEIVED"].includes(order.status));
-      return <>
+      return <div className="role-dashboard admin-dashboard">
         {heading("Good morning", "A clear view of today's supply network.", <button className="button button-primary" onClick={() => setPage("Orders")}>Review orders</button>)}
         <div className="grid stats-grid">
           <Stat title="Active orders" value={String(activeOrders.length).padStart(2, "0")} note="Across all kitchens" icon="▤" />
@@ -713,11 +948,11 @@ export default function FieldworkApp({ user }) {
             <div className="panel-body"><div className="insight-card"><span className="insight-label">✳ Kitchen intelligence</span><h3>Fresh this season</h3><p>{products.filter(item => item.season === "In season").slice(0, 3).map(item => item.name).join(", ") || "Add seasonal products to your catalog."} are currently listed as in season.</p></div></div>
           </Panel>
         </div>
-      </>;
+      </div>;
     }
     if (user.role === "VENDOR") {
       const pending = orders.filter(order => order.items.some(item => item.availability === "UNREVIEWED"));
-      return <>
+      return <div className="role-dashboard vendor-dashboard">
         {heading("Your order board", "Review assigned kitchen orders and keep availability up to date.", <button className="button button-primary" onClick={() => setPage("Orders")}>Open order board</button>)}
         <div className="notice">Restaurant and kitchen identities are hidden. Report unavailable items so the admin can coordinate next steps.</div>
         <div className="grid stats-grid">
@@ -729,13 +964,13 @@ export default function FieldworkApp({ user }) {
         <Panel title="Latest orders" subtitle="Only items routed to your vendor account are shown" action={<button className="link-button" onClick={() => setPage("Orders")}>Open board →</button>}>
           <div className="order-list">{orders.slice(0, 5).map(order => <OrderRow key={order.id} order={order} role={user.role} />)}</div>
         </Panel>
-      </>;
+      </div>;
     }
     const last = orders[0];
     const mayConfirmReceipt = (user.role === "RESTAURANT_OWNER" && branchCount <= 1)
       || (user.role === "BRANCH_MANAGER" && branchCount > 1);
     const dispatchedOrders = orders.filter(order => order.status === "DISPATCHED");
-    return <>
+    return <div className="role-dashboard restaurant-dashboard">
       {heading("Good morning", "Fresh orders, kitchen by kitchen.", <button className="button button-primary" onClick={() => { setSelected({}); setEditingOrder(null); setKitchenId(restaurantKitchens[0]?.id || ""); setPage("New order"); }}>＋ Create an order</button>)}
       <div className="grid stats-grid">
         <Stat title="Open orders" value={String(activeOrders.length).padStart(2, "0")} note="Across your kitchens" icon="▤" />
@@ -758,7 +993,7 @@ export default function FieldworkApp({ user }) {
           <button className="button button-primary button-small" onClick={() => markOrderReceived(order)} disabled={busy}>Confirm received</button>
         </div>)}</div>
       </Panel>}
-    </>;
+    </div>;
   }
 
   function orderHistory() {
@@ -832,13 +1067,18 @@ export default function FieldworkApp({ user }) {
     return <>
       {heading("Kitchen orders", "Review each vegetable and report availability to the admin.")}
       <div className="notice">Restaurant and kitchen identities are not included in your orders. You only see vegetables routed to your vendor account.</div>
-      {orders.map(order => <Panel key={order.id} title={`Kitchen order ${order.reference}`} subtitle={`${when(order.createdAt)} · ${order.items.length} items assigned to you`} action={<div className="table-actions"><Badge status={order.status} />{["ASSIGNED", "REASSIGNED", "PARTIALLY_AVAILABLE"].includes(order.status) && order.items.every(item => item.availability !== "UNREVIEWED") && <button className="button button-primary button-small" onClick={() => markOrderDispatched(order)} disabled={busy}>Mark dispatched</button>}</div>}>
+      {orders.map(order => {
+        const unreviewedItems = order.items.filter(item => item.availability === "UNREVIEWED");
+        const canReviewAvailability = ["ASSIGNED", "REASSIGNED", "PARTIALLY_AVAILABLE", "AVAILABILITY_REPORTED"].includes(order.status);
+        const hasUnavailableItems = order.items.some(item => item.availability === "UNAVAILABLE");
+        return <Panel key={order.id} title={`Kitchen order ${order.reference}`} subtitle={`${when(order.createdAt)} · ${order.items.length} items assigned to you`} action={<div className="table-actions"><Badge status={order.status} />{canReviewAvailability && unreviewedItems.length > 0 && <button className="button button-primary button-small" onClick={() => vendorMarkRemainingAvailable(order)} disabled={busy}>{hasUnavailableItems ? "Rest all available" : "All available"}</button>}{canReviewAvailability && unreviewedItems.length === 0 && <button className="button button-primary button-small" onClick={() => markOrderDispatched(order)} disabled={busy}>Mark dispatched</button>}</div>}>
         <div className="table-wrap"><table><thead><tr><th>Vegetable</th><th>Quantity</th><th>Preparation notes</th><th>Availability</th><th>Update</th></tr></thead><tbody>
           {order.items.map(item => <tr key={item.id}><td><strong>{item.product.emoji} {item.product.name}</strong></td><td>{item.quantity} {item.product.unit}</td><td>{item.note || "—"}{item.unavailableNote && <span className="table-sub">{item.unavailableNote}</span>}</td><td>{item.availability === "AVAILABLE" ? <span className="badge">Available</span> : item.availability === "UNAVAILABLE" ? <span className="badge red">Unavailable</span> : <span className="badge amber">Not reviewed</span>}</td>
-            <td>{!["CLOSED", "CANCELLED"].includes(order.status) && item.availability === "UNREVIEWED" ? <div className="availability-actions"><input className="note-input" id={`availability-${item.id}`} placeholder="Optional note" /><button className="button button-secondary button-small" onClick={() => vendorAvailability(order, item, true)}>Available</button><button className="button button-danger button-small" onClick={() => vendorAvailability(order, item, false, document.getElementById(`availability-${item.id}`).value)}>Unavailable</button></div> : <span className="table-sub">No action needed</span>}</td>
+            <td>{canReviewAvailability && item.availability === "UNREVIEWED" ? <div className="availability-actions"><input className="note-input" id={`availability-${item.id}`} placeholder="Optional note" /><button className="button button-danger button-small" onClick={() => vendorAvailability(order, item, false, document.getElementById(`availability-${item.id}`).value)}>Unavailable</button></div> : <span className="table-sub">No action needed</span>}</td>
           </tr>)}
         </tbody></table></div>
-      </Panel>)}
+      </Panel>;
+      })}
       {!orders.length && <Panel title="Your order board"><div className="empty-state">No approved orders are currently routed to your vendor account. Orders with a price quote appear here after the restaurant owner or branch manager approves them.</div></Panel>}
     </>;
   }
@@ -847,56 +1087,224 @@ export default function FieldworkApp({ user }) {
     const kitchen = restaurantKitchens.find(item => item.id === kitchenId);
     const previous = previousItems(kitchen?.id);
     const cart = Object.entries(selected).filter(([, item]) => item.checked);
-    const visibleProducts = products.filter(product => `${product.name} ${product.category?.name || "Others"}`.toLowerCase().includes(productSearch.toLowerCase()));
+    const categoryMap = new Map();
+    products.forEach(product => {
+      const id = product.category?.id || "uncategorized";
+      if (!categoryMap.has(id)) {
+        categoryMap.set(id, {
+          id,
+          name: product.category?.name || "Uncategorized",
+          emoji: product.category?.emoji || "",
+          imageUrl: product.category?.imageUrl || "",
+          count: 0
+        });
+      }
+      categoryMap.get(id).count += 1;
+    });
+    const categories = [
+      { id: "all", name: "All products", emoji: "▦", imageUrl: "", count: products.length },
+      ...[...categoryMap.values()].sort((left, right) => left.name.localeCompare(right.name))
+    ];
+    const activeCategory = categories.find(category => category.id === orderCategoryId);
+    const showCategoryGrid = !orderCategoryId && !productSearch.trim();
+    const visibleProducts = products.filter(product => {
+      const categoryId = product.category?.id || "uncategorized";
+      const inCategory = !orderCategoryId || orderCategoryId === "all" || categoryId === orderCategoryId;
+      const searchText = `${product.name} ${product.category?.name || "Uncategorized"} ${product.unit} ${product.season}`.toLowerCase();
+      return inCategory && searchText.includes(productSearch.trim().toLowerCase());
+    });
     return <>
-      {heading(editingOrder ? `Edit ${editingOrder.reference}` : "Build a kitchen order", "Choose vegetables, quantities, and any preparation notes.")}
+      {heading(
+        editingOrder ? `Edit ${editingOrder.reference}` : "Build a kitchen order",
+        "Choose vegetables, quantities, and any preparation notes.",
+        <button type="button" className="button button-secondary order-cart-button" onClick={() => setCartOpen(true)} aria-haspopup="dialog" aria-expanded={cartOpen}>
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 4h2l2.2 11.2a2 2 0 0 0 2 1.6h8.4a2 2 0 0 0 1.9-1.4L21 9H6" /><circle cx="10" cy="20" r="1" /><circle cx="18" cy="20" r="1" /></svg>
+          <span>Cart</span><span className="order-cart-count">{cart.length}</span>
+        </button>
+      )}
       <form onSubmit={submitOrder} className="grid order-create-grid">
-        <Panel title="Choose your vegetables" subtitle="Previous quantities are suggestions—adjust as needed." action={<button type="button" className="link-button" onClick={() => setSelected(current => Object.fromEntries(Object.entries(current).map(([id, item]) => [id, { ...item, quantity: 0 }]))) }>Reset quantities to zero</button>}>
-          <div className="form-row"><label className="field">Ordering kitchen<select value={kitchenId} onChange={event => { setKitchenId(event.target.value); setSelected({}); }} required>{restaurantKitchens.map(item => <option key={item.id} value={item.id}>{item.branch?.name ? `${item.branch.name} · ` : ""}{item.name}</option>)}</select></label><div className="field"><label>Previous order</label><div className="field-hint">{orders.find(order => order.kitchenId === kitchen?.id) ? `Last ordered ${when(orders.find(order => order.kitchenId === kitchen?.id).createdAt)}` : "No previous order for this kitchen yet."}</div></div></div>
-          <label className="field">Search products<input value={productSearch} onChange={event => setProductSearch(event.target.value)} placeholder="Search vegetables by name or category" /></label>
-          {visibleProducts.map(product => {
+        <Panel className="order-catalog-panel" title={showCategoryGrid ? "Shop by category" : activeCategory?.name || "Search results"} subtitle="Previous quantities are suggestions—adjust as needed." action={<button type="button" className="link-button" onClick={() => setSelected(current => Object.fromEntries(Object.entries(current).map(([id, item]) => [id, { ...item, quantity: 0 }]))) }>Reset quantities to zero</button>}>
+          <div className="order-toolbar">
+            <label className="field">Ordering kitchen<select value={kitchenId} onChange={event => { setKitchenId(event.target.value); setSelected({}); }} required>{restaurantKitchens.map(item => <option key={item.id} value={item.id}>{item.branch?.name ? `${item.branch.name} · ` : ""}{item.name}</option>)}</select></label>
+            <label className="field order-search-field">Search products<input value={productSearch} onChange={event => setProductSearch(event.target.value)} placeholder="Search products or categories" /></label>
+            <div className="order-last-ordered"><strong>Previous order</strong><span>{orders.find(order => order.kitchenId === kitchen?.id) ? `Last ordered ${when(orders.find(order => order.kitchenId === kitchen?.id).createdAt)}` : "No previous order for this kitchen yet."}</span></div>
+          </div>
+          {showCategoryGrid ? <div className="shop-category-grid">
+            {!products.length
+              ? <div className="empty-state">No active products are available to order.</div>
+              : categories.map(category => <button type="button" className="shop-category-card" key={category.id} onClick={() => setOrderCategoryId(category.id)}>
+              <CatalogImage imageUrl={category.imageUrl} emoji={category.emoji} label={category.name} className="shop-category-image" />
+              <strong>{category.name}</strong><small>{category.count} {category.count === 1 ? "product" : "products"}</small>
+            </button>)}
+          </div> : <>
+            <div className="order-category-bar">
+              <button type="button" className="button button-secondary button-small" onClick={() => { setOrderCategoryId(""); setProductSearch(""); }}>All categories</button>
+              <div className="order-category-tabs" role="tablist" aria-label="Product categories">
+                {categories.map(category => <button type="button" role="tab" aria-selected={orderCategoryId === category.id} className={`order-category-tab ${orderCategoryId === category.id ? "active" : ""}`} key={category.id} onClick={() => setOrderCategoryId(category.id)}>
+                  <CatalogImage imageUrl={category.imageUrl} emoji={category.emoji} label={category.name} className="order-category-image" /><span>{category.name}</span>
+                </button>)}
+              </div>
+            </div>
+            <div className="shop-product-list">
+              {visibleProducts.map(product => {
             const item = selected[product.id] || {};
-            return <div className="product-row" key={product.id}>
-              <input type="checkbox" checked={!!item.checked} onChange={event => updateItem(product.id, { checked: event.target.checked, quantity: item.quantity ?? previous[product.id]?.quantity ?? 1, note: item.note || "" })} aria-label={`Select ${product.name}`} />
-              <div className="product-name"><span className="produce-icon">{product.emoji}</span><div><strong>{product.name}</strong><small>{product.category?.name || "Others"} · {product.unit} · {product.season}</small></div></div>
-              <span className="prev-qty">Last: {previous[product.id]?.quantity || 0}</span>
-              <input className="qty-input" type="number" min="0.1" step="0.1" disabled={!item.checked} value={item.quantity ?? previous[product.id]?.quantity ?? 0} onChange={event => updateItem(product.id, { quantity: event.target.value })} aria-label={`${product.name} quantity`} />
-              <input className="note-input" maxLength="500" disabled={!item.checked} value={item.note || ""} placeholder="Prep notes, e.g. peeled" onChange={event => updateItem(product.id, { note: event.target.value })} aria-label={`${product.name} notes`} />
-            </div>;
-          })}
+                const wasOrdered = Boolean(previous[product.id]);
+                return <article className={`shop-product-card ${item.checked ? "selected" : ""}`} key={product.id}>
+                  <CatalogImage imageUrl={product.imageUrl} emoji={product.emoji} label={product.name} className="shop-product-image" />
+                  <div className="shop-product-details">
+                    <strong>{product.name}</strong>
+                    <span>{product.unit} · {product.season}</span>
+                    <small>{wasOrdered ? `Last ordered: ${previous[product.id].quantity} ${product.unit}` : "Not ordered before"}</small>
+                  </div>
+                  <div className="shop-quantity-field"><span>Quantity ({product.unit})</span><QuantityControl label={product.name} value={item.quantity ?? previous[product.id]?.quantity ?? 0} onChange={(quantity, source) => updateQuantity(product.id, quantity, source)} /></div>
+                  <label className="shop-note-field">Preparation notes<input className="note-input" maxLength="500" disabled={!item.checked} value={item.note || ""} placeholder="e.g. peeled" onChange={event => updateItem(product.id, { note: event.target.value })} aria-label={`${product.name} preparation notes`} /></label>
+                  <button type="button" role="checkbox" aria-checked={!!item.checked} className="shop-add-control" onClick={event => {
+                    event.stopPropagation();
+                    updateItem(product.id, {
+                      checked: !item.checked,
+                      quantity: Number(item.quantity) > 0 ? item.quantity : previous[product.id]?.quantity || 1,
+                      note: item.note || ""
+                    });
+                  }} aria-label={`${item.checked ? "Remove" : "Add"} ${product.name} ${item.checked ? "from" : "to"} order`}>
+                    <span className="shop-add-indicator" aria-hidden="true">{item.checked ? "✓" : ""}</span><span>{item.checked ? "Added" : "Add"}</span>
+                  </button>
+                </article>;
+              })}
+              {!visibleProducts.length && <div className="empty-state">No products match this category or search.</div>}
+            </div>
+          </>}
           <div className="form-hint">Vendor details are private to the restaurant. You'll be notified when an item cannot be supplied.</div>
         </Panel>
-        <aside className="panel cart-card"><div className="panel-head"><div><h2>Order summary</h2><small>{kitchen?.name || "Select a kitchen"}</small></div></div><div className="cart-body">
-          <div className="cart-summary"><span>Selected items</span><strong>{cart.length}</strong></div>
-          <div className="cart-items">{cart.map(([id, item]) => <div className="cart-item" key={id}><span>{products.find(product => product.id === id)?.emoji} {products.find(product => product.id === id)?.name}{item.note ? ` · ${item.note}` : ""}</span><strong>{item.quantity} {products.find(product => product.id === id)?.unit}</strong></div>)}</div>
-          <button className="button button-primary full-width" disabled={busy || !cart.length}>{editingOrder ? "Save changes" : "Submit kitchen order"}</button>
-        </div></aside>
+        {cartOpen && <div className="cart-drawer-backdrop" onClick={() => setCartOpen(false)}>
+          <aside className="cart-drawer" role="dialog" aria-modal="true" aria-labelledby="cart-drawer-title" onClick={event => event.stopPropagation()}>
+            <header className="cart-drawer-header">
+              <div><h2 id="cart-drawer-title">Your cart</h2><small>{kitchen?.name || "Select a kitchen"} · {cart.length} {cart.length === 1 ? "item" : "items"}</small></div>
+              <button type="button" className="cart-drawer-close" onClick={() => setCartOpen(false)} aria-label="Close cart">×</button>
+            </header>
+            <div className="cart-drawer-items">
+              {cart.map(([id, item]) => {
+                const product = products.find(entry => entry.id === id);
+                if (!product) return null;
+                return <div className="cart-drawer-item" key={id}>
+                  <CatalogImage imageUrl={product.imageUrl} emoji={product.emoji} label={product.name} className="cart-drawer-image" />
+                  <div className="cart-drawer-product"><strong>{product.name}</strong><small>{item.note || "No preparation notes"}</small></div>
+                  <div className="cart-drawer-quantity-area"><QuantityControl label={product.name} value={item.quantity} onChange={(quantity, source) => updateQuantity(id, quantity, source)} className="cart-drawer-quantity" /><small>{product.unit}</small></div>
+                </div>;
+              })}
+              {!cart.length && <div className="empty-state cart-empty-state">Your cart is empty. Add products to start an order.</div>}
+            </div>
+            <footer className="cart-drawer-footer">
+              <div className="cart-summary"><span>Selected products</span><strong>{cart.length}</strong></div>
+              <button type="submit" className="button button-primary full-width" disabled={busy || !cart.length}>{editingOrder ? "Save changes" : "Submit kitchen order"}</button>
+              <button type="button" className="button button-secondary full-width" onClick={() => setCartOpen(false)}>Continue shopping</button>
+            </footer>
+          </aside>
+        </div>}
       </form>
     </>;
   }
 
   function routing() {
     const routingBranches = priceData.branches.filter(branch => branch.restaurantId === routeForm.restaurantId);
+    const othersCategory = priceData.categories.find(category => category.name.toLowerCase() === "others");
+    const scopeAssignments = assignments.filter(item =>
+      item.restaurantId === routeForm.restaurantId
+      && (item.branchId === null || item.branchId === (routeForm.branchId || null))
+      && (item.kitchenId === null || item.kitchenId === (routeForm.kitchenId || null))
+      && !item.productId
+    );
+    const sortSpecificity = (left, right) =>
+      Number(Boolean(right.kitchenId)) - Number(Boolean(left.kitchenId)) ||
+      Number(Boolean(right.branchId)) - Number(Boolean(left.branchId));
+    const categoryAssignment = categoryId => scopeAssignments
+      .filter(item => item.categoryId === categoryId)
+      .sort(sortSpecificity)[0];
+    const categoryVendor = category => {
+      const selected = categoryVendorSelections[routingSelectionKey(routeForm, category.id)];
+      if (selected !== undefined) return selected;
+      const assigned = categoryAssignment(category.id);
+      if (assigned) return assigned.vendorId;
+      const hasActiveProducts = priceData.products.some(product => product.categoryId === category.id && product.active);
+      if (hasActiveProducts && category.id !== othersCategory?.id) return "";
+      const fallback = scopeAssignments
+        .filter(item => item.categoryId === othersCategory?.id || item.categoryId === null)
+        .sort((left, right) =>
+          sortSpecificity(left, right) ||
+          Number(right.categoryId === othersCategory?.id) - Number(left.categoryId === othersCategory?.id)
+        )[0];
+      return fallback?.vendorId || "";
+    };
     return <>
-      {heading("Vendor routing", "Set supplier defaults by branch, kitchen, or vegetable.")}
-      <div className="notice">Product-specific and kitchen-specific rules override branch and restaurant defaults. Branch orders are quoted from the selected vendor's active price list.</div>
-      <Panel title="Add or update a routing rule" subtitle="Choose a restaurant and vendor; kitchen and product are optional.">
-        <form className="form-row routing-form" onSubmit={saveAssignment}>
-          <label className="field">Restaurant<select required value={routeForm.restaurantId} onChange={event => setRouteForm({ restaurantId: event.target.value, branchId: "", kitchenId: "", productId: "", vendorId: "" })}><option value="">Choose…</option>{directory.restaurants.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      {heading("Vendor routing", "Set supplier defaults by branch, kitchen, category, or vegetable.")}
+      <div className="notice">Each category has its own vendor. New categories inherit the current default vendor; if that vendor does not offer every active product in the category, its inherited assignment is cleared for you to choose another.</div>
+      <Panel title="Choose restaurant and kitchen scope" subtitle="Category assignments below apply to this restaurant, branch, and kitchen.">
+        <div className="form-row routing-form">
+          <label className="field">Restaurant<select required value={routeForm.restaurantId} onChange={event => setRouteForm(value => ({ ...value, restaurantId: event.target.value, branchId: "", kitchenId: "" }))}><option value="">Choose…</option>{directory.restaurants.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           <label className="field">Branch<select value={routeForm.branchId} onChange={event => setRouteForm(value => ({ ...value, branchId: event.target.value, kitchenId: "" }))}><option value="">All branches</option>{routingBranches.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           <label className="field">Kitchen<select value={routeForm.kitchenId} onChange={event => setRouteForm(value => ({ ...value, kitchenId: event.target.value }))}><option value="">All kitchens</option>{kitchens.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-          <label className="field">Vegetable<select value={routeForm.productId} onChange={event => setRouteForm(value => ({ ...value, productId: event.target.value }))}><option value="">All vegetables</option>{products.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        </div>
+      </Panel>
+      <Panel className="spaced-panel" title={`Vendor by category · ${priceData.categories.length}`}>
+        <div className="table-wrap"><table><thead><tr><th>Category</th><th>Assigned vendor</th><th /></tr></thead><tbody>{priceData.categories.map(category => {
+          const selectionKey = routingSelectionKey(routeForm, category.id);
+          const assigned = categoryAssignment(category.id);
+          const vendorId = categoryVendor(category);
+          return <tr key={category.id}>
+            <td><strong>{category.name}</strong>{assigned?.inherited && <span className="table-sub">Inherited</span>}</td>
+            <td><select className="inline-select" aria-label={`Vendor for ${category.name}`} value={vendorId} onChange={event => setCategoryVendorSelections(current => ({ ...current, [selectionKey]: event.target.value }))}>
+              <option value="">Choose vendor…</option>{directory.vendors.map(vendor => <option key={vendor.id} value={vendor.id}>{vendor.name}</option>)}
+            </select></td>
+            <td><button className="button button-primary button-small" disabled={busy || !vendorId || vendorId === assigned?.vendorId} onClick={() => saveCategoryAssignment(category.id, vendorId)}>Save vendor</button></td>
+          </tr>;
+        })}</tbody></table>{!priceData.categories.length && <div className="empty-state">Create a category first to assign its vendor.</div>}</div>
+      </Panel>
+      <Panel className="spaced-panel" title="Optional product-specific override" subtitle="Use this only when one vegetable needs a different vendor from its category.">
+        <form className="form-row routing-form" onSubmit={saveAssignment}>
+          <label className="field">Vegetable<select required value={routeForm.productId} onChange={event => setRouteForm(value => ({ ...value, productId: event.target.value }))}><option value="">Choose vegetable…</option>{products.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           <label className="field">Vendor<select required value={routeForm.vendorId} onChange={event => setRouteForm(value => ({ ...value, vendorId: event.target.value }))}><option value="">Choose…</option>{directory.vendors.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-          <button className="button button-primary align-end" disabled={busy}>Save routing</button>
+          <button className="button button-primary align-end" disabled={busy}>Save product override</button>
         </form>
       </Panel>
       <Panel className="spaced-panel" title={`Assignment rules · ${assignments.length}`}>
-        <div className="table-wrap"><table><thead><tr><th>Restaurant</th><th>Branch</th><th>Kitchen</th><th>Vegetable</th><th>Vendor</th><th>Scope</th><th /></tr></thead><tbody>{assignments.map(item => <tr key={item.id}><td>{item.restaurant.name}</td><td>{item.branch?.name || "All branches"}</td><td>{item.kitchen?.name || "All kitchens"}</td><td>{item.product?.name || "All vegetables"}</td><td>{item.vendor.name}</td><td><span className="badge">{item.product ? "Product" : item.kitchen ? "Kitchen" : item.branch ? "Branch" : "Restaurant"}</span></td><td><button className="button button-danger button-small" onClick={() => removeAssignment(item.id)}>Remove</button></td></tr>)}</tbody></table>{!assignments.length && <div className="empty-state">No routing rules yet.</div>}</div>
+        <div className="table-wrap"><table><thead><tr><th>Restaurant</th><th>Branch</th><th>Kitchen</th><th>Category</th><th>Vegetable</th><th>Vendor</th><th>Scope</th><th /></tr></thead><tbody>{assignments.map(item => <tr key={item.id}><td>{item.restaurant.name}</td><td>{item.branch?.name || "All branches"}</td><td>{item.kitchen?.name || "All kitchens"}</td><td>{item.category?.name || "All categories"}</td><td>{item.product?.name || "All vegetables"}</td><td>{item.vendor.name}</td><td><span className="badge">{item.product ? "Product" : item.category ? "Category" : item.kitchen ? "Kitchen" : item.branch ? "Branch" : "Restaurant"}</span>{item.inherited && <span className="table-sub">Inherited</span>}</td><td><button className="button button-danger button-small" onClick={() => removeAssignment(item.id)}>Remove</button></td></tr>)}</tbody></table>{!assignments.length && <div className="empty-state">No routing rules yet.</div>}</div>
       </Panel>
     </>;
   }
 
   function partners() {
+    const queryMatches = (values, query) => values.join(" ").toLowerCase().includes(query.trim().toLowerCase());
+    const restaurants = directory.restaurants.filter(item => queryMatches([
+      item.name,
+      item.phone,
+      item.location,
+      ...item.kitchens.map(kitchen => kitchen.name)
+    ], partnerSearch.restaurants));
+    const vendors = directory.vendors.filter(item => queryMatches([
+      item.name,
+      item.phone,
+      item.location
+    ], partnerSearch.vendors));
+    const accounts = directory.users.filter(account => {
+      const organization = account.role === "VENDOR"
+        ? directory.vendors.find(item => item.id === account.vendorId)?.name
+        : directory.restaurants.find(item => item.id === account.restaurantId)?.name;
+      return queryMatches([account.name, account.email, account.phone, account.role, organization], partnerSearch.users);
+    });
+    const tableAction = (key, placeholder) => <div className="toolbar">
+      <input
+        className="search-input"
+        aria-label={placeholder}
+        placeholder={placeholder}
+        value={partnerSearch[key]}
+        onChange={event => setPartnerSearch(value => ({ ...value, [key]: event.target.value }))}
+      />
+      <button
+        type="button"
+        className="button button-secondary button-small"
+        aria-expanded={!collapsedPartnerTables[key]}
+        onClick={() => setCollapsedPartnerTables(value => ({ ...value, [key]: !value[key] }))}
+      >{collapsedPartnerTables[key] ? "Expand" : "Collapse"}</button>
+    </div>;
     return <>
       {heading("Restaurants & vendors", "Manage partners, kitchen locations, and their sign-in accounts.")}
       <div className="grid partner-grid">
@@ -904,6 +1312,7 @@ export default function FieldworkApp({ user }) {
           <form className="panel-body form-stack" onSubmit={saveDirectory}>
             <label className="field">Partner type<select value={directoryForm.type} onChange={event => setDirectoryForm(value => ({ ...value, type: event.target.value }))}><option value="restaurant">Restaurant</option><option value="vendor">Vendor</option></select></label>
             <label className="field">Organization name<input required minLength="2" maxLength="120" value={directoryForm.name} onChange={event => setDirectoryForm(value => ({ ...value, name: event.target.value }))} /></label>
+            <label className="field">Phone number<input type="tel" maxLength="32" value={directoryForm.phone} onChange={event => setDirectoryForm(value => ({ ...value, phone: event.target.value }))} /></label>
             {directoryForm.type === "restaurant" && <label className="field">Kitchen names<input required placeholder="Breakfast kitchen, Lunch kitchen, Dinner kitchen" value={directoryForm.kitchens} onChange={event => setDirectoryForm(value => ({ ...value, kitchens: event.target.value }))} /><small>Separate kitchen names with commas.</small></label>}
             <button className="button button-primary" disabled={busy}>Add organization</button>
           </form>
@@ -920,36 +1329,46 @@ export default function FieldworkApp({ user }) {
         </Panel>
       </div>
       <div className="grid dashboard-grid spaced-panel">
-        <Panel title="Restaurant partners" subtitle={`${directory.restaurants.length} organizations`}>
-          <div className="table-wrap"><table><thead><tr><th>Restaurant</th><th>Kitchens</th><th>Accounts</th></tr></thead><tbody>{directory.restaurants.map(item => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.kitchens.map(kitchen => <span className="table-sub" key={kitchen.id}>{kitchen.name}</span>)}</td><td>{item.users.length}</td></tr>)}</tbody></table></div>
+        <Panel title="Restaurant partners" subtitle={`${restaurants.length} of ${directory.restaurants.length} organizations`} action={tableAction("restaurants", "Search restaurants")}>
+          {!collapsedPartnerTables.restaurants && <div className="table-wrap"><table><thead><tr><th>Restaurant</th><th>Phone</th><th>Kitchens</th><th>Accounts</th></tr></thead><tbody>{restaurants.map(item => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.phone || "—"}</td><td>{item.kitchens.map(kitchen => <span className="table-sub" key={kitchen.id}>{kitchen.name}</span>)}</td><td>{item.users.length}</td></tr>)}</tbody></table>{!restaurants.length && <div className="empty-state">No matching restaurants.</div>}</div>}
         </Panel>
-        <Panel title="Vendor partners" subtitle={`${directory.vendors.length} organizations`}>
-          <div className="table-wrap"><table><thead><tr><th>Vendor</th><th>Accounts</th><th>Active rules</th></tr></thead><tbody>{directory.vendors.map(item => <tr key={item.id}><td>{item.name}</td><td>{item.users.length}</td><td>{assignments.filter(rule => rule.vendorId === item.id).length}</td></tr>)}</tbody></table></div>
+        <Panel title="Vendor partners" subtitle={`${vendors.length} of ${directory.vendors.length} organizations`} action={tableAction("vendors", "Search vendors")}>
+          {!collapsedPartnerTables.vendors && <div className="table-wrap"><table><thead><tr><th>Vendor</th><th>Phone</th><th>Accounts</th><th>Active rules</th></tr></thead><tbody>{vendors.map(item => <tr key={item.id}><td>{item.name}</td><td>{item.phone || "—"}</td><td>{item.users.length}</td><td>{assignments.filter(rule => rule.vendorId === item.id).length}</td></tr>)}</tbody></table>{!vendors.length && <div className="empty-state">No matching vendors.</div>}</div>}
         </Panel>
       </div>
-      <Panel className="spaced-panel" title="User accounts" subtitle="Accounts are scoped to a single restaurant or vendor organization.">
-        <div className="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Organization</th></tr></thead><tbody>{directory.users.map(account => <tr key={account.id}><td>{account.name}</td><td>{account.email}</td><td>{account.role}</td><td>{account.role === "VENDOR" ? directory.vendors.find(item => item.id === account.vendorId)?.name : directory.restaurants.find(item => item.id === account.restaurantId)?.name}</td></tr>)}</tbody></table></div>
+      <Panel className="spaced-panel" title="User accounts" subtitle={`${accounts.length} of ${directory.users.length} accounts · scoped to a restaurant or vendor`} action={tableAction("users", "Search user accounts")}>
+        {!collapsedPartnerTables.users && <div className="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Role</th><th>Organization</th></tr></thead><tbody>{accounts.map(account => <tr key={account.id}><td>{account.name}</td><td>{account.email}</td><td>{account.phone || "—"}</td><td>{account.role}</td><td>{account.role === "VENDOR" ? directory.vendors.find(item => item.id === account.vendorId)?.name : directory.restaurants.find(item => item.id === account.restaurantId)?.name}</td></tr>)}</tbody></table>{!accounts.length && <div className="empty-state">No matching user accounts.</div>}</div>}
       </Panel>
     </>;
   }
 
-  function vegetableCatalog() {
+  function productCatalog() {
     return <>
-      {heading("Vegetable catalog", "Add products that kitchens can order, and manage the shared units and seasonal labels.")}
-      <div className="notice">Add new vegetables here so they appear in restaurant order forms. Products already used in orders cannot be deleted; deactivate them to prevent new orders while keeping order history intact.</div>
-      <Panel title={editingProductId ? "Edit vegetable" : "Add a vegetable"} subtitle="Product names must be unique. The unit is shown on every order.">
+      {heading("Product catalog", "Add products that kitchens can order, and manage their category, units, and seasonal labels.")}
+      <div className="notice">Add products here so they appear in restaurant order forms. Products already used in orders cannot be deleted; deactivate them to prevent new orders while keeping order history intact.</div>
+      <Panel title={editingProductId ? "Edit product" : "Add a product"} subtitle="Product names must be unique. Add a photo, emoji, or leave the icon blank.">
         <form className="form-row catalog-form" onSubmit={saveProduct}>
-          <label className="field">Vegetable name<input required minLength="2" maxLength="80" placeholder="e.g. Zucchini" value={catalogForm.name} onChange={event => setCatalogForm(value => ({ ...value, name: event.target.value }))} /></label>
+          <label className="field">Product name<input required minLength="2" maxLength="80" placeholder="e.g. Zucchini" value={catalogForm.name} onChange={event => setCatalogForm(value => ({ ...value, name: event.target.value }))} /></label>
           <label className="field">Order unit<input required maxLength="24" placeholder="kg, bunch, piece" value={catalogForm.unit} onChange={event => setCatalogForm(value => ({ ...value, unit: event.target.value }))} /></label>
-          <label className="field">Emoji<input required maxLength="8" value={catalogForm.emoji} onChange={event => setCatalogForm(value => ({ ...value, emoji: event.target.value }))} /></label>
+          <label className="field">Category<select value={catalogForm.categoryId} onChange={event => setCatalogForm(value => ({ ...value, categoryId: event.target.value }))}><option value="">Uncategorized</option>{priceData.categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+          <label className="field">Emoji (optional)<input maxLength="8" value={catalogForm.emoji} onChange={event => setCatalogForm(value => ({ ...value, emoji: event.target.value }))} placeholder="Leave blank for an empty icon" /></label>
           <label className="field">Season<input required maxLength="40" placeholder="Year-round or In season" value={catalogForm.season} onChange={event => setCatalogForm(value => ({ ...value, season: event.target.value }))} /></label>
-          <div className="catalog-form-actions"><button type="submit" className="button button-primary" disabled={busy}>{editingProductId ? "Save changes" : "Add vegetable"}</button>{editingProductId && <button type="button" className="button button-secondary" onClick={() => { setEditingProductId(""); setCatalogForm({ name: "", unit: "kg", emoji: "🥬", season: "Year-round" }); }}>Cancel edit</button>}</div>
+          <div className="media-editor">
+            <CatalogImage imageUrl={catalogForm.imageUrl} emoji={catalogForm.emoji} label={catalogForm.name || "Product icon"} className="media-preview" />
+            <div className="media-editor-actions">
+              <label className={`button button-secondary ${imageUploading === "product" ? "is-disabled" : ""}`}>{imageUploading === "product" ? "Uploading…" : catalogForm.imageUrl ? "Replace photo" : "Upload photo"}<input className="media-file-input" type="file" accept="image/jpeg,image/png,image/webp" disabled={busy || Boolean(imageUploading)} onChange={event => uploadMedia(event, "product", setCatalogForm)} /></label>
+              {catalogForm.imageUrl && <button type="button" className="button button-secondary" onClick={() => setCatalogForm(value => ({ ...value, imageUrl: "" }))}>Remove photo</button>}
+              <small className="media-help">JPG, PNG, or WebP up to 5 MB. A photo takes precedence over the emoji.</small>
+            </div>
+          </div>
+          <div className="catalog-form-actions"><button type="submit" className="button button-primary" disabled={busy || Boolean(imageUploading)}>{editingProductId ? "Save changes" : "Add product"}</button>{editingProductId && <button type="button" className="button button-secondary" onClick={() => { setEditingProductId(""); setCatalogForm({ name: "", unit: "kg", emoji: "🥬", imageUrl: "", season: "Year-round", categoryId: "" }); }}>Cancel edit</button>}</div>
         </form>
       </Panel>
       <Panel className="spaced-panel" title={`Catalog · ${catalog.filter(product => product.active).length} active`} subtitle="Inactive products stay in previous order history but cannot be added to new orders.">
-        <div className="table-wrap"><table><thead><tr><th>Vegetable</th><th>Order unit</th><th>Season</th><th>Orders</th><th>Product-specific rules</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+        <div className="table-wrap"><table><thead><tr><th>Product</th><th>Category</th><th>Order unit</th><th>Season</th><th>Orders</th><th>Product-specific rules</th><th>Status</th><th>Actions</th></tr></thead><tbody>
           {catalog.map(product => <tr key={product.id}>
-            <td><strong>{product.emoji} {product.name}</strong></td>
+            <td><div className="catalog-table-product"><CatalogImage imageUrl={product.imageUrl} emoji={product.emoji} label={product.name} /><strong>{product.name}</strong></div></td>
+            <td>{product.category?.name || "Uncategorized"}</td>
             <td>{product.unit}</td>
             <td>{product.season}</td>
             <td>{product._count.orderItems}</td>
@@ -1032,9 +1451,13 @@ export default function FieldworkApp({ user }) {
   const title = page === "Overview" ? (user.role === "ADMIN" ? "Overview" : page) : page;
   return (
     <div className="shell">
+      {mobileNav && <button type="button" className="sidebar-backdrop" onClick={() => setMobileNav(false)} aria-label="Close navigation" />}
       <aside className={`sidebar ${mobileNav ? "open" : ""}`}>
-        <div className="brand"><span className="brand-mark">✳</span> Earthyuja</div>
-        <div><p className="side-label">Workspace</p><nav className="nav-list">{navByRole[user.role].map(([name, icon]) => {
+        <div className="sidebar-header">
+          <div className="brand"><span className="brand-mark">✳</span> Earthyuja</div>
+          <button type="button" className="sidebar-close" onClick={() => setMobileNav(false)} aria-label="Close navigation">×</button>
+        </div>
+        <div><p className="side-label">Workspace</p><nav className="nav-list" id="primary-navigation">{navByRole[user.role].map(([name, icon]) => {
           const count = name === "Orders" && user.role === "ADMIN"
             ? orders.filter(order => ["PENDING_ASSIGNMENT", "PENDING_APPROVAL", "DISPATCHED", "RECEIVED"].includes(order.status)).length
             : name === "Signups" && user.role === "ADMIN"
@@ -1049,23 +1472,26 @@ export default function FieldworkApp({ user }) {
               setKitchenId(restaurantKitchens[0]?.id || "");
             }
             if (name === "Orders") refreshOrdersNow();
+            if (["Product catalog", "Categories", "Pricing", "Vendor routing", "Branches", "Kitchens"].includes(name)) reload();
           }}><span className="nav-icon">{icon}</span>{name}{count > 0 && <span className="nav-count">{count}</span>}</button>;
         })}</nav></div>
         <div className="sidebar-bottom"><div className="help-card"><strong>Fresh ideas, close at hand</strong><p>Use kitchen history and seasonal picks to make repeat ordering easier.</p></div><div className="user-mini"><span className="avatar">{user.name.split(/\s+/).map(word => word[0]).slice(0, 2).join("").toUpperCase()}</span><div className="user-details"><strong>{user.organizationName}</strong><small>{roleLabels[user.role]}</small></div></div></div>
       </aside>
       <main className="main">
-        <header className="topbar"><button className="mobile-menu" onClick={() => setMobileNav(value => !value)} aria-label="Toggle navigation">☰</button><div className="crumb">Workspace <span>/</span> <strong>{title}</strong></div><div className="top-actions"><span className="top-user">{user.name}</span><button className="icon-button notification-button" onClick={openNotifications} aria-label={`Notifications${notifications.some(item => !item.readAt) ? ", unread" : ""}`}>♧{notifications.some(item => !item.readAt) && <span className="notification-dot" />}</button><button className="button button-secondary button-small" onClick={() => setShowPasswordForm(true)}>Change password</button><button className="button button-secondary button-small" onClick={() => signOut({ callbackUrl: "/login" })}>Sign out</button></div></header>
+        <header className="topbar"><button className="mobile-menu" onClick={() => setMobileNav(value => !value)} aria-label={mobileNav ? "Close navigation" : "Open navigation"} aria-expanded={mobileNav} aria-controls="primary-navigation">{mobileNav ? "×" : "☰"}</button><div className="crumb">Workspace <span>/</span> <strong>{title}</strong></div><div className="top-actions"><span className="top-user">{user.name}</span><button className="icon-button notification-button" onClick={openNotifications} aria-label={`Notifications${notifications.some(item => !item.readAt) ? ", unread" : ""}`}>♧{notifications.some(item => !item.readAt) && <span className="notification-dot" />}</button><button className="button button-secondary button-small" onClick={() => setShowPasswordForm(true)}>Change password</button><button className="button button-secondary button-small" onClick={() => signOut({ callbackUrl: "/login" })}>Sign out</button></div></header>
         <section className="content">
           {error && <div className="error-banner" role="alert"><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss error">×</button></div>}
           {loading ? <div className="loading-state">Loading your workspace…</div> : page === "Overview" ? dashboard()
                 : page === "Orders" || page === "Order history" ? orderHistory()
                 : page === "New order" ? newOrder()
                 : page === "Vegetable requests" ? vegetableRequests()
-                : page === "Vegetable catalog" ? vegetableCatalog()
+                : page === "Product catalog" ? productCatalog()
                 : page === "Signups" ? signupManagement()
-                  : page === "Categories & pricing" ? categoryAndPricing()
+                  : page === "Categories" ? categoryManagement()
+                    : page === "Pricing" ? pricingManagement()
                     : page === "Products & prices" ? vendorProductManagement()
-                      : page === "Branches & kitchens" || page === "Kitchen management" ? branchManagement()
+                      : page === "Branches" ? branchManagement()
+                        : page === "Kitchens" || page === "Kitchen management" ? kitchenManagement()
                 : page === "Vendor routing" ? routing()
                   : page === "Restaurants & vendors" ? partners()
                     : intelligence()}

@@ -1,6 +1,7 @@
 import { requireUser, methodNotAllowed } from "../../lib/auth";
 import { serverError } from "../../lib/api";
 import { prisma } from "../../lib/prisma";
+import { isPhoneNumberInUse, normalizePhoneNumber, phoneNumberSchema } from "../../lib/phone";
 import { hash } from "bcryptjs";
 import { z } from "zod";
 
@@ -15,6 +16,7 @@ export default async function handler(req, res) {
         name: z.string().trim().min(2).max(80),
         managerName: z.string().trim().min(2).max(120),
         username: z.string().trim().min(3).max(60).regex(/^[a-zA-Z0-9._-]+$/),
+        managerPhone: phoneNumberSchema,
         temporaryPassword: z.string().min(12).max(128)
       }).strict().safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
@@ -26,6 +28,8 @@ export default async function handler(req, res) {
         }
       });
       if (!branch) return res.status(404).json({ error: "Branch not found in your account." });
+      const phone = normalizePhoneNumber(parsed.data.managerPhone);
+      if (await isPhoneNumberInUse(prisma, phone)) return res.status(409).json({ error: "That phone number is already in use." });
       const passwordHash = await hash(parsed.data.temporaryPassword, 12);
       const result = await prisma.$transaction(async tx => {
         const kitchen = await tx.kitchen.create({
@@ -35,6 +39,7 @@ export default async function handler(req, res) {
           data: {
             name: parsed.data.managerName,
             username: parsed.data.username,
+            phone,
             passwordHash,
             role: "KITCHEN_MANAGER",
             restaurantId: auth.user.restaurantId,
@@ -42,7 +47,7 @@ export default async function handler(req, res) {
             kitchenId: kitchen.id,
             mustChangePassword: true
           },
-          select: { id: true, name: true, username: true }
+          select: { id: true, name: true, username: true, phone: true }
         });
         await tx.auditEvent.create({ data: { actorId: auth.user.id, action: "KITCHEN_CREATED", details: `${kitchen.id}: ${manager.id}` } });
         return { ...kitchen, manager };
@@ -57,7 +62,7 @@ export default async function handler(req, res) {
           ? { branchId: auth.user.branchId, restaurantId: auth.user.restaurantId }
           : { restaurantId: auth.user.restaurantId },
       orderBy: { name: "asc" },
-      include: { branch: { select: { id: true, name: true } }, users: { where: { role: "KITCHEN_MANAGER" }, select: { id: true, name: true, username: true } } }
+      include: { branch: { select: { id: true, name: true } }, users: { where: { role: "KITCHEN_MANAGER" }, select: { id: true, name: true, username: true, phone: true } } }
     });
     return res.status(200).json({ kitchens });
   } catch (error) {

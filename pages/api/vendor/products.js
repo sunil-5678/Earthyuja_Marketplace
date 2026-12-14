@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { badRequest, serverError } from "../../../lib/api";
 import { methodNotAllowed, requireUser } from "../../../lib/auth";
+import { syncInheritedCategoryRoutes } from "../../../lib/routing";
 import { prisma } from "../../../lib/prisma";
 
 const offerSchema = z.object({
@@ -59,11 +60,15 @@ export default async function handler(req, res) {
         });
       }
     }
-    const offer = await prisma.vendorProduct.upsert({
-      where: { vendorId_productId: { vendorId: auth.user.vendorId, productId: product.id } },
-      update: { price, active },
-      create: { vendorId: auth.user.vendorId, productId: product.id, price, active }
-    });
+    const offer = await prisma.$transaction(async tx => {
+      const savedOffer = await tx.vendorProduct.upsert({
+        where: { vendorId_productId: { vendorId: auth.user.vendorId, productId: product.id } },
+        update: { price, active },
+        create: { vendorId: auth.user.vendorId, productId: product.id, price, active }
+      });
+      if (product.categoryId) await syncInheritedCategoryRoutes(tx, product.categoryId);
+      return savedOffer;
+    }, { timeout: 15000 });
     return res.status(req.method === "POST" ? 201 : 200).json({
       product,
       offer: { ...offer, price: Number(offer.price) }

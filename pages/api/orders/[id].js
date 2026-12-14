@@ -36,7 +36,7 @@ export default async function handler(req, res) {
     if (!order) return res.status(404).json({ error: "Order not found." });
     if (["DISPATCHED", "RECEIVED", "CLOSED", "CANCELLED"].includes(order.status)) return badRequest(res, "Orders cannot be edited after dispatch.");
     const productIds = parsed.data.items.map(item => item.productId);
-    const products = await prisma.product.findMany({ where: { id: { in: productIds }, active: true }, select: { id: true, name: true, unit: true, emoji: true } });
+    const products = await prisma.product.findMany({ where: { id: { in: productIds }, active: true }, select: { id: true, name: true, unit: true, emoji: true, categoryId: true } });
     if (products.length !== productIds.length) return badRequest(res, "One or more selected vegetables are unavailable.");
     const productsById = new Map(products.map(product => [product.id, product]));
 
@@ -56,7 +56,7 @@ export default async function handler(req, res) {
         }),
       vendorId: oldItems.has(item.productId)
         ? oldItems.get(item.productId).vendorId
-        : await resolveVendorId(order.restaurantId, order.branchId, order.kitchenId, item.productId),
+        : await resolveVendorId(order.restaurantId, order.branchId, order.kitchenId, item.productId, productsById.get(item.productId).categoryId),
       availability: "UNREVIEWED",
       unavailableNote: ""
     })));
@@ -65,7 +65,7 @@ export default async function handler(req, res) {
       try {
         const pricedGroups = await Promise.all([...new Set(items.map(item => item.vendorId).filter(Boolean))].map(async vendorId => {
           const group = items.filter(item => item.vendorId === vendorId);
-          return buildPricedItems({ branchId: order.branchId, vendorId, items: group });
+          return buildPricedItems({ restaurantId: order.restaurantId, branchId: order.branchId, vendorId, items: group });
         }));
         const pricedItems = pricedGroups.flat();
         if (items.every(item => item.vendorId) && pricedItems.length === items.length) {

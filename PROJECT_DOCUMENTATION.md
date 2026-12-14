@@ -4,7 +4,7 @@
 
 Earthyuja is a SaaS MVP for coordinating vegetable orders among restaurant organizations, their branches and kitchens, a platform administrator, and vegetable vendors.
 
-Restaurant owners and vendors can apply through public signup. An administrator reviews each application and activates the account. Restaurant owners create branches, kitchens, and manager logins. Vendors maintain the products they sell and current per-unit prices. The administrator organizes the shared catalog, sets branch-specific margins and discounts, and controls vendor assignments. Restaurant owners or branch managers review quoted orders before the vendor can fulfill them. Operational notifications are in-app; SMS and WhatsApp delivery are future integrations.
+Restaurant owners and vendors can apply through public signup. An administrator reviews each application and activates the account. Restaurant owners create branches, kitchens, and manager logins. Vendors maintain the products they sell and current per-unit prices. The administrator organizes the shared catalog, sets vendor margins and restaurant/branch discounts, and controls vendor assignments. Restaurant owners or branch managers review quoted orders before the vendor can fulfill them. Operational notifications are in-app; SMS and WhatsApp delivery are future integrations.
 
 ## 2. Roles and access
 
@@ -13,8 +13,8 @@ Restaurant owners and vendors can apply through public signup. An administrator 
 - View and manage all restaurant orders.
 - Review and approve/reject restaurant and vendor signup requests.
 - Assign or reassign a vendor after checking product coverage and current vendor prices.
-- Define vendor routing at restaurant, branch, kitchen, or vegetable/product level.
-- Create product categories, categorize vendor-added products, and configure fixed or percentage margins and discounts by branch, category, or product.
+- Define vendor routing at restaurant, branch, kitchen, category, or vegetable/product level.
+- Create product categories and categorize products in the Categories section. Configure fixed or percentage margins by vendor and discounts by restaurant or branch, optionally scoped by category or product, in Pricing.
 - Review vendor availability reports and decide whether to proceed with available items or reassign the complete order.
 - Close orders.
 - Manage the vegetable catalog.
@@ -25,8 +25,8 @@ Restaurant owners and vendors can apply through public signup. An administrator 
 
 - Apply for an account; sign in after an administrator approves the application.
 - View all restaurant branches, kitchens, order history, status, and prices.
-- Create additional branches with a default “Meal” kitchen and a branch-manager username and temporary password.
-- Create kitchens and kitchen-manager accounts, and create a branch manager for an existing branch.
+- Create additional branches with a default “Meal” kitchen and a branch-manager username, phone number, and temporary password.
+- Create kitchens and kitchen-manager accounts, and create a branch manager for an existing branch; manager accounts require a unique phone number.
 - Approve priced orders when the restaurant has one branch. For multi-branch restaurants, owners can monitor all branches but branch managers approve their own branch's orders.
 - Request a vegetable missing from the catalog and see requests submitted by their restaurant.
 
@@ -68,16 +68,19 @@ Vendor order responses do not disclose the restaurant or kitchen identity.
 ### 3.2 Branch, kitchen, and manager setup
 
 1. The restaurant owner creates branches and branch-manager accounts. Each branch starts with a “Meal” kitchen.
-2. The owner or branch manager creates additional kitchens and assigns each a kitchen-manager username and temporary password.
+2. The owner or branch manager creates additional kitchens and assigns each a kitchen-manager username, unique phone number, and temporary password.
 3. Temporary-password accounts are required to change the password on first login.
 4. Branch managers see only their branch. Kitchen managers see only their kitchen.
+5. Managers can sign in with either their username or phone number.
 
 ### 3.3 Vendor catalog and price configuration
 
-1. Vendors select an active shared-catalog product or add a new product and set its current unit price.
-2. New vendor products are created in the “Others” category. Admins can create categories and move products into a category.
-3. Admins create pricing rules per branch with optional category- or product-specific overrides. Rules contain a fixed or percentage margin and a fixed or percentage discount.
-4. The customer unit price is calculated as vendor current price + admin margin − admin discount. Negative results are rejected.
+1. Admins can upload product and category photos through Cloudinary, select an emoji, or leave the icon blank. Ordering shows category tiles first, then products in the selected category, with responsive layouts for mobile.
+2. Vendors select an active shared-catalog product or add a new product and set its current unit price.
+3. New vendor products are created in the “Others” category. Admins can create categories and move products into a category.
+4. Admins configure each vendor's fixed or percentage margin, optionally overridden by category or product.
+5. Admins configure fixed or percentage discounts at restaurant-wide or branch level, optionally overridden by category or product. Branch rules take precedence over restaurant-wide defaults. No kitchen-level pricing is used.
+6. The customer unit price is calculated as vendor current price + vendor margin − restaurant/branch discount. Negative results are rejected.
 
 ### 3.4 Kitchen creates and submits an order
 
@@ -96,8 +99,8 @@ Vendor order responses do not disclose the restaurant or kitchen identity.
 
 ### 3.6 Vendor reports availability
 
-1. After approval, the vendor opens an assigned order and marks each item **Available** or **Unavailable**.
-2. For an unavailable item, the vendor can include an explanatory note.
+1. After approval, the vendor opens an assigned order and marks unavailable items individually, or uses **All available** to mark all remaining items available at once.
+2. After an unavailable item is reported, the bulk action changes to **Rest all available** so the vendor can confirm the remaining items together. For an unavailable item, the vendor can include an explanatory note.
 3. The application records the availability report, changes the item/order status, and adds an audit event.
 4. An in-app notification is sent to the admin. When an item is unavailable, the restaurant also receives an alert that does not reveal the vendor's identity.
 5. The admin reviews the exception and either keeps the available portion moving or reassigns the whole order.
@@ -114,9 +117,9 @@ Vendor order responses do not disclose the restaurant or kitchen identity.
 - Admins can close an active order.
 - These actions create order-linked in-app notifications for the relevant recipients.
 
-### 3.9 Vegetable catalog and requests
+### 3.9 Product catalog and requests
 
-- Admins can add catalog vegetables and edit the name, unit, emoji, season, or active status.
+- Admins can add catalog products, assign an available category when creating or editing them, and edit the name, unit, emoji, season, or active status.
 - Deactivating a vegetable excludes it from new orders while retaining its historical order data.
 - A restaurant may request a vegetable not in the active catalog, including its unit and an optional note.
 - The request remains pending until approved. There is no reject action currently.
@@ -129,9 +132,10 @@ Routing can be set for:
 1. A restaurant-wide default.
 2. A particular branch within that restaurant.
 3. A particular kitchen within that branch.
-4. A particular product/vegetable.
+4. A product category.
+5. A particular product/vegetable.
 
-More-specific product and kitchen rules take precedence over broader defaults when resolving item suppliers. A vendor may supply multiple restaurants and branches.
+Product rules take precedence over kitchen and branch rules; category rules apply before restaurant-wide defaults. When products are categorized or vendor offers change, an inherited category route is retained only if the vendor actively offers every active product in that category. Otherwise the inherited route is removed so the administrator can assign a suitable vendor. Admin-set category routes are preserved. A vendor may supply multiple restaurants and branches.
 
 ## 4. Order states
 
@@ -202,10 +206,11 @@ The application has Next.js API routes for authentication, accounts, products, k
 - **SignupRequest** stores pending/approved/rejected restaurant and vendor applications.
 - **Branch** belongs to a restaurant; **Kitchen** belongs to a restaurant and optionally to a branch.
 - **User** may be an `ADMIN`, `RESTAURANT_OWNER`, `BRANCH_MANAGER`, `KITCHEN_MANAGER`, legacy `RESTAURANT`, or `VENDOR`, with optional branch/kitchen scope.
-- **ProductCategory** groups catalog products. **Product** stores name, unit, emoji, season, active state, and optional category.
+- **ProductCategory** groups catalog products and stores an optional emoji or hosted image URL. **Product** stores name, unit, optional emoji/image URL, season, active state, and optional category.
 - **VendorProduct** records a vendor's active offer and current unit price for a catalog product.
-- **PriceRule** stores branch-specific default/category/product margin and discount rules.
-- **VendorAssignment** connects a restaurant and optional branch/kitchen/product scope to a vendor.
+- **VendorMargin** stores vendor-wide default/category/product margins.
+- **PriceRule** stores restaurant-wide or branch-specific category/product discounts; kitchen-level rules are not supported.
+- **VendorAssignment** connects a restaurant and optional branch/kitchen/category/product scope to a vendor, and records whether a category route was inherited automatically.
 - **Order** belongs to a restaurant, branch, and kitchen; it stores assignment, approval actor/time, status, and items.
 - **OrderItem** stores quantity, preparation note, item-level vendor, availability, product snapshots, and vendor-price/margin/discount/customer-price snapshots.
 - **AvailabilityReport** stores vendor availability submissions.
@@ -285,7 +290,7 @@ These are existing local demo credentials; their `@fieldwork.local` email domain
 
 Suggested manual end-to-end check after schema/client setup:
 
-1. Sign in as admin and inspect the seeded branch pricing rules and vendor product offers. Add a default rule for each newly created branch before placing orders.
+1. Sign in as admin and configure a margin for each vendor, then any restaurant-wide or branch discounts needed. Add categories and route products separately from pricing.
 2. Sign in as the restaurant owner and place a kitchen order. Existing vendor assignments should create a price quote.
 3. Check per-item and total prices as the owner. Approve the order from **Order history**.
 4. Sign in as the assigned vendor. Confirm items appear without restaurant/kitchen identity, then mark one item unavailable with a note.
@@ -293,7 +298,7 @@ Suggested manual end-to-end check after schema/client setup:
 6. As admin, keep partial fulfilment or reassign the complete order. A replacement quote must be approved again before the vendor sees it.
 7. Test editing/cancelling an active order and requesting a missing vegetable, then approving the request as admin.
 8. Submit a test restaurant or vendor signup; approve it from **Signups** and verify that the account can sign in.
-9. As an owner, add a manager to the default branch, create another branch, and create kitchen manager accounts. Verify their scoped order access and first-login password change.
+9. As an owner, add a manager to the default branch, create another branch, and create kitchen manager accounts. Verify username and phone-number login, scoped order access, and first-login password change.
 10. As vendor, add a catalog product or a new product, set its price, and confirm the new product starts under “Others” until categorized by admin.
 
 ## 11. Useful commands
@@ -347,7 +352,7 @@ npm run db:setup     # Generate client, push schema, and seed
 - Restaurant/vendor self-signup and admin approval are implemented. Phone/email invitation delivery and password recovery are not implemented. Manager accounts are provisioned by an owner/branch manager with a temporary password and forced change on first sign-in.
 - WhatsApp, SMS, and external delivery receipts are not connected. All application notifications are in-app only.
 - Delivery management, contract prices, payments, and automatic accounting are not implemented.
-- Admin must review signups, configure branch pricing, and manage vendor assignment/routing.
+- Admin must review signups, configure vendor margins and restaurant/branch discounts, and manage vendor assignment/routing.
 - Existing databases require Prisma Client regeneration and schema application before the new roles, branches, vendor product prices, and pricing rules can be used. `npm run db:push` changes the configured database; verify the target connection before running it. No schema push is performed automatically by the app.
 - The seed is for local exploration and is disabled in production.
 - Automated end-to-end tests, production-grade migrations, monitoring, rate limiting, and account lockout are not yet included.

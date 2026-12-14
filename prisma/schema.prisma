@@ -70,6 +70,7 @@ model Restaurant {
   assignments     VendorAssignment[]
   orders          Order[]
   productRequests ProductRequest[]
+  priceRules      PriceRule[]
 }
 
 model Branch {
@@ -118,6 +119,7 @@ model Vendor {
   orderItems     OrderItem[]
   assignedOrders Order[]            @relation("AssignedOrders")
   products       VendorProduct[]
+  margins        VendorMargin[]
 }
 
 model User {
@@ -181,11 +183,15 @@ model SignupRequest {
 }
 
 model ProductCategory {
-  id         String      @id @default(cuid())
-  name       String      @unique
-  products   Product[]
-  priceRules PriceRule[]
-  createdAt  DateTime    @default(now())
+  id            String             @id @default(cuid())
+  name          String             @unique
+  emoji         String             @default("")
+  imageUrl      String?
+  products      Product[]
+  priceRules    PriceRule[]
+  assignments   VendorAssignment[]
+  vendorMargins VendorMargin[]
+  createdAt     DateTime           @default(now())
 }
 
 model Product {
@@ -193,6 +199,7 @@ model Product {
   name            String             @unique
   unit            String
   emoji           String             @default("🥬")
+  imageUrl        String?
   season          String             @default("Year-round")
   active          Boolean            @default(true)
   categoryId      String?
@@ -202,6 +209,7 @@ model Product {
   productRequests ProductRequest[]
   vendorProducts  VendorProduct[]
   priceRules      PriceRule[]
+  vendorMargins   VendorMargin[]
 
   @@index([categoryId, active])
 }
@@ -222,10 +230,28 @@ model VendorProduct {
   @@index([vendorId, active])
 }
 
+model VendorMargin {
+  id          String           @id @default(cuid())
+  vendorId    String
+  vendor      Vendor           @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  categoryId  String?
+  category    ProductCategory? @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  productId   String?
+  product     Product?         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  marginType  PriceValueType   @default(FIXED)
+  marginValue Decimal          @default(0) @db.Decimal(10, 2)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@index([vendorId, categoryId, productId])
+}
+
 model PriceRule {
   id            String           @id @default(cuid())
-  branchId      String
-  branch        Branch           @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  restaurantId  String?
+  restaurant    Restaurant?      @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  branchId      String?
+  branch        Branch?          @relation(fields: [branchId], references: [id], onDelete: Cascade)
   categoryId    String?
   category      ProductCategory? @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   productId     String?
@@ -237,24 +263,28 @@ model PriceRule {
   updatedAt     DateTime         @updatedAt
   createdAt     DateTime         @default(now())
 
-  @@index([branchId, categoryId, productId])
+  @@index([restaurantId, branchId, categoryId, productId])
 }
 
 model VendorAssignment {
-  id           String     @id @default(cuid())
+  id           String           @id @default(cuid())
   restaurantId String
-  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  restaurant   Restaurant       @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   branchId     String?
-  branch       Branch?    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  branch       Branch?          @relation(fields: [branchId], references: [id], onDelete: Cascade)
   kitchenId    String?
-  kitchen      Kitchen?   @relation(fields: [kitchenId], references: [id], onDelete: Cascade)
+  kitchen      Kitchen?         @relation(fields: [kitchenId], references: [id], onDelete: Cascade)
+  categoryId   String?
+  category     ProductCategory? @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   productId    String?
-  product      Product?   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  product      Product?         @relation(fields: [productId], references: [id], onDelete: Cascade)
   vendorId     String
-  vendor       Vendor     @relation(fields: [vendorId], references: [id], onDelete: Cascade)
-  createdAt    DateTime   @default(now())
+  vendor       Vendor           @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  inherited    Boolean          @default(false)
+  createdAt    DateTime         @default(now())
 
   @@index([restaurantId, branchId, kitchenId, productId])
+  @@index([restaurantId, branchId, kitchenId, categoryId])
   @@index([vendorId])
 }
 

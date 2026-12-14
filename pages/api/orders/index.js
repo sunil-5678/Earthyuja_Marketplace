@@ -69,7 +69,7 @@ export default async function handler(req, res) {
         where: { restaurantId: user.restaurantId, isDefault: true }
       });
       const productIds = parsed.data.items.map(item => item.productId);
-      const products = await prisma.product.findMany({ where: { id: { in: productIds }, active: true }, select: { id: true, name: true, unit: true, emoji: true } });
+      const products = await prisma.product.findMany({ where: { id: { in: productIds }, active: true }, select: { id: true, name: true, unit: true, emoji: true, categoryId: true } });
       if (products.length !== productIds.length) return badRequest(res, "One or more selected vegetables are unavailable.");
       const productsById = new Map(products.map(product => [product.id, product]));
       let orderItems = await Promise.all(parsed.data.items.map(async item => {
@@ -81,7 +81,7 @@ export default async function handler(req, res) {
           productEmoji: product.emoji,
           quantity: item.quantity,
           note: item.note,
-          vendorId: await resolveVendorId(user.restaurantId, branch?.id || null, kitchen.id, item.productId)
+          vendorId: await resolveVendorId(user.restaurantId, branch?.id || null, kitchen.id, item.productId, product.categoryId)
         };
       }));
       const allHaveVendors = orderItems.every(item => item.vendorId);
@@ -90,7 +90,7 @@ export default async function handler(req, res) {
         try {
           const pricedGroups = await Promise.all([...new Set(orderItems.map(item => item.vendorId))].map(async vendorId => {
             const group = orderItems.filter(item => item.vendorId === vendorId);
-            return buildPricedItems({ branchId: branch.id, vendorId, items: group });
+            return buildPricedItems({ restaurantId: user.restaurantId, branchId: branch.id, vendorId, items: group });
           }));
           orderItems = pricedGroups.flat();
           pricesReady = true;

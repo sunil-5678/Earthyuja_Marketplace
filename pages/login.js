@@ -3,6 +3,7 @@ import Link from "next/link";
 import { getServerSession } from "next-auth/next";
 import { signIn } from "next-auth/react";
 import { authOptions } from "../lib/auth";
+import PasswordField from "../components/PasswordField";
 
 export async function getServerSideProps(context) {
   const session = await getServerSession(context.req, context.res, authOptions);
@@ -49,7 +50,7 @@ export default function Login() {
           <h2>Sign in to Earthyuja</h2>
           <p className="subtitle">Use the account details provided by your administrator.</p>
           <label className="field">Email, phone, or username<input name="identifier" type="text" autoComplete="username" required autoFocus /></label>
-          <label className="field">Password<input name="password" type="password" autoComplete="current-password" required /></label>
+          <PasswordField name="password" autoComplete="current-password" required />
           {error && <p className="form-error" role="alert">{error}</p>}
           <button className="button button-primary full-width" disabled={submitting}>{submitting ? "Signing in…" : "Sign in"}</button>
           <p className="login-footnote">New to Earthyuja? <Link href="/signup">Register as a restaurant or vendor</Link>.</p>

@@ -27,7 +27,7 @@ Download the formatted guide as [EARTHYUJA_PROJECT_DOCUMENTATION.pdf](./EARTHYUJ
    Copy-Item .env.example .env
    ```
 
-   Set `DATABASE_URL` to Neon's **pooled** connection string and `DIRECT_URL` to its **direct** connection string. Keep both private and do not commit `.env`.
+   Set `DATABASE_URL` to Neon's **pooled** connection string and `DIRECT_URL` to its **direct** connection string. Keep both private and do not commit `.env`. For photo uploads, create a Cloudinary account and set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`.
 4. Set `NEXTAUTH_SECRET` to a long random value. For a local secret, generate one with:
 
    ```powershell
@@ -50,13 +50,13 @@ Download the formatted guide as [EARTHYUJA_PROJECT_DOCUMENTATION.pdf](./EARTHYUJ
 
    Open `http://localhost:3000`.
 
-If you already set up the database before a later app update, apply schema additions with `npm run db:push` before starting the app. This updates the schema without rerunning the demo seed. For Vercel, configure `DATABASE_URL`, `DIRECT_URL`, `NEXTAUTH_SECRET`, and `NEXTAUTH_URL` in the project environment settings. Use a separate Neon branch/database for Preview deployments and apply schema changes to it deliberately; do not run the demo seed against production.
+If you already set up the database before a later app update, apply schema additions with `npm run db:push` before starting the app. This updates the schema without rerunning the demo seed. For Vercel, configure `DATABASE_URL`, `DIRECT_URL`, `NEXTAUTH_SECRET`, `NEXTAUTH_URL`, and the Cloudinary credentials in the project environment settings. Use a separate Neon branch/database for Preview deployments and apply schema changes to it deliberately; do not run the demo seed against production.
 
 ## Vercel preview deployment
 
 1. Push the project to a private GitHub repository and import it in Vercel as a Next.js project.
 2. Set the Vercel Node.js version to **22.x**. The project engine range is also pinned to `22.x`.
-3. Configure `DATABASE_URL` (Neon pooled URL), `DIRECT_URL` (Neon direct URL), `NEXTAUTH_SECRET` (unique secret), and `NEXTAUTH_URL` (the deployment's stable HTTPS URL). Set values separately for Preview and Production; use a separate Neon branch/database for Preview.
+3. Configure `DATABASE_URL` (Neon pooled URL), `DIRECT_URL` (Neon direct URL), `NEXTAUTH_SECRET` (unique secret), `NEXTAUTH_URL` (the deployment's stable HTTPS URL), and the three Cloudinary credentials. Set values separately for Preview and Production; use a separate Neon branch/database for Preview.
 4. Apply the Prisma schema to the selected staging database deliberately from a local terminal configured with its connection values. Do not run `npm run db:setup` or seed demo accounts against Production.
 5. Push a non-production Git branch first and test signup, authentication, order approval, vendor dispatch, restaurant receipt confirmation, and admin close-out before considering Production.
 
@@ -78,14 +78,16 @@ The existing demo login email addresses retain the `@fieldwork.local` domain; th
 
 ## Included
 
-- Credentials-based authentication with hashed passwords and database-backed role checks.
+- Credentials-based authentication with hashed passwords and database-backed role checks; users can sign in with their username, email, or phone number.
 - Public restaurant/vendor signup with admin approval before account activation.
-- Restaurant owner, branch manager, and kitchen manager accounts; owners can create branches and kitchens with temporary manager passwords.
+- Restaurant owner, branch manager, and kitchen manager accounts; manager setup requires a unique phone number as well as a username, and owners can create branches and kitchens with temporary passwords.
 - Branch- and kitchen-scoped ordering, previous quantities, preparation notes, edits, cancellations, and order history.
 - Vendors manage the products they sell and their current prices; new vendor products start in “Others” until categorized by an admin.
-- Admin-managed product categories, branch-specific fixed/percentage margins and discounts, and restaurant/branch/kitchen/product vendor routing.
+- Separate category management and pricing sections. Margins are configured per vendor; discounts are configured per restaurant or branch, with optional category/product overrides and no kitchen-level pricing. Vendor routes can be configured at restaurant/branch/kitchen/category/product level.
+- Category routes inherit the existing vendor only when that vendor actively offers every active product in the category; otherwise the admin can assign one manually.
+- Vendors can mark all remaining order items available in one action after individually reporting unavailable items.
 - Price snapshots on orders. Restaurant owners or branch managers review and approve quotes before vendors can see the order; kitchen managers do not receive price data.
-- Admin vegetable catalog for creating and editing names, units, seasonal labels, and active status. Deactivated vegetables remain in order history and cannot be selected for new orders.
+- Admin product catalog for creating and editing names, categories, units, seasonal labels, and active status. Deactivated products remain in order history and cannot be selected for new orders.
 - Restaurant users can request vegetables that are missing from the catalog. Requests remain pending until an admin approves them; approval adds or reactivates the catalog item and creates an in-app notification for the requester.
 - Persistent in-app notifications can be viewed and marked as read by their recipient.
 - Order notifications cover new orders, edits, cancellation, vendor assignment or reassignment, vendor availability reports, partial-fulfillment decisions, and order close-out. Each event is stored with an event type and order link alongside the exact in-app title and message, ready to reuse for future WhatsApp delivery; no external messages are sent now. Notification writes run after the order update so a notification delay does not hold the order transaction open.
@@ -93,6 +95,7 @@ The existing demo login email addresses retain the `@fieldwork.local` domain; th
 - Vendor availability reports, admin partial-fulfillment decisions, reassignment, close-out, and audit events.
 - Vendor order responses omit restaurant and kitchen identity; restaurant order responses omit vendor identity.
 - Admin partner and account provisioning, including signup review.
+- Restaurant ordering is browsable by category and adapts to mobile screens. Admins can add hosted category/product photos, use an emoji, or leave the icon blank.
 - Seasonal and historical-order suggestions, with no automatic order placement.
 
 ## Not connected yet

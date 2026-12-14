@@ -1,5 +1,6 @@
 import { useState } from "react";
 import Link from "next/link";
+import PasswordField from "../components/PasswordField";
 
 async function submitSignup(payload) {
   const response = await fetch("/api/signup", {
@@ -75,7 +76,8 @@ export default function Signup() {
             <label className="field">Location / address<input name="location" minLength="3" maxLength="300" required /></label>
             <label className="field">Phone number<input name="phone" type="tel" minLength="8" maxLength="20" required /></label>
             <label className="field">Email address <small>Optional</small><input name="email" type="email" maxLength="254" /></label>
-            <label className="field">Password<input name="password" type="password" minLength="12" maxLength="128" autoComplete="new-password" required /><small>Use at least 12 characters. Your dashboard activates after admin approval.</small></label>
+            <PasswordField name="password" minLength="12" maxLength="128" autoComplete="new-password" required />
+            <small className="field-hint">Use at least 12 characters. Your dashboard activates after admin approval.</small>
             {error && <p className="form-error" role="alert">{error}</p>}
             <button className="button button-primary full-width" disabled={busy}>{busy ? "Submitting…" : "Submit for approval"}</button>
             <p className="login-footnote">Already registered? <Link href="/login">Sign in</Link></p>

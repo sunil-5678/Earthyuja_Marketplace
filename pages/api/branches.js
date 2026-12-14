@@ -3,17 +3,19 @@ import { z } from "zod";
 import { badRequest, serverError } from "../../lib/api";
 import { methodNotAllowed, requireUser } from "../../lib/auth";
 import { prisma } from "../../lib/prisma";
+import { isPhoneNumberInUse, normalizePhoneNumber, phoneNumberSchema } from "../../lib/phone";
 
 const createSchema = z.object({
   name: z.string().trim().min(2).max(120),
   location: z.string().trim().max(300).optional().default(""),
   managerName: z.string().trim().min(2).max(120),
   username: z.string().trim().min(3).max(60).regex(/^[a-zA-Z0-9._-]+$/),
+  managerPhone: phoneNumberSchema,
   temporaryPassword: z.string().min(12).max(128)
 }).strict();
 
 export default async function handler(req, res) {
-  const auth = await requireUser({ req, res }, ["RESTAURANT_OWNER", "RESTAURANT"]);
+  const auth = await requireUser({ req, res }, ["RESTAURANT_OWNER", "BRANCH_MANAGER", "RESTAURANT"]);
   if (!auth.user) return res.status(auth.status).json({ error: "Restaurant owner access is required." });
   try {
     if (req.method === "GET") {
@@ -26,7 +28,7 @@ export default async function handler(req, res) {
           where,
           include: {
             kitchens: { orderBy: { name: "asc" } },
-            users: { where: { role: "BRANCH_MANAGER" }, select: { id: true, name: true, username: true } }
+            users: { where: { role: "BRANCH_MANAGER" }, select: { id: true, name: true, username: true, phone: true } }
           },
           orderBy: [{ isDefault: "desc" }, { name: "asc" }]
         }),
@@ -39,6 +41,8 @@ export default async function handler(req, res) {
     const parsed = createSchema.safeParse(req.body);
     if (!parsed.success) return badRequest(res, parsed.error.issues[0].message);
 
+    const phone = normalizePhoneNumber(parsed.data.managerPhone);
+    if (await isPhoneNumberInUse(prisma, phone)) return res.status(409).json({ error: "That phone number is already in use." });
     const passwordHash = await hash(parsed.data.temporaryPassword, 12);
     const branch = await prisma.$transaction(async tx => {
       const created = await tx.branch.create({
@@ -52,13 +56,14 @@ export default async function handler(req, res) {
         data: {
           name: parsed.data.managerName,
           username: parsed.data.username,
+          phone,
           passwordHash,
           role: "BRANCH_MANAGER",
           restaurantId: auth.user.restaurantId,
           branchId: created.id,
           mustChangePassword: true
         },
-        select: { id: true, name: true, username: true }
+        select: { id: true, name: true, username: true, phone: true }
       });
       await tx.kitchen.create({ data: { name: "Meal", restaurantId: auth.user.restaurantId, branchId: created.id } });
       await tx.auditEvent.create({ data: { actorId: auth.user.id, action: "BRANCH_CREATED", details: `${created.id}: ${manager.id}` } });

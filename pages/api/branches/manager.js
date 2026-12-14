@@ -3,11 +3,13 @@ import { z } from "zod";
 import { badRequest, serverError } from "../../../lib/api";
 import { methodNotAllowed, requireUser } from "../../../lib/auth";
 import { prisma } from "../../../lib/prisma";
+import { isPhoneNumberInUse, normalizePhoneNumber, phoneNumberSchema } from "../../../lib/phone";
 
 const managerSchema = z.object({
   branchId: z.string().min(1),
   managerName: z.string().trim().min(2).max(120),
   username: z.string().trim().min(3).max(60).regex(/^[a-zA-Z0-9._-]+$/),
+  managerPhone: phoneNumberSchema,
   temporaryPassword: z.string().min(12).max(128)
 }).strict();
 
@@ -30,19 +32,22 @@ export default async function handler(req, res) {
     });
     if (existingManager) return res.status(409).json({ error: "This branch already has a manager account." });
 
+    const phone = normalizePhoneNumber(parsed.data.managerPhone);
+    if (await isPhoneNumberInUse(prisma, phone)) return res.status(409).json({ error: "That phone number is already in use." });
     const passwordHash = await hash(parsed.data.temporaryPassword, 12);
     const manager = await prisma.$transaction(async tx => {
       const created = await tx.user.create({
         data: {
           name: parsed.data.managerName,
           username: parsed.data.username,
+          phone,
           passwordHash,
           role: "BRANCH_MANAGER",
           restaurantId: auth.user.restaurantId,
           branchId: branch.id,
           mustChangePassword: true
         },
-        select: { id: true, name: true, username: true }
+        select: { id: true, name: true, username: true, phone: true }
       });
       await tx.auditEvent.create({ data: { actorId: auth.user.id, action: "BRANCH_MANAGER_CREATED", details: `${branch.id}:${created.id}` } });
       return created;
