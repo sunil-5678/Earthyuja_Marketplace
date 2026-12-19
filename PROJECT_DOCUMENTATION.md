@@ -101,7 +101,7 @@ Vendor order responses do not disclose the restaurant or kitchen identity.
 
 1. In the admin order list, **Use category priority** accepts the suggested supplier for every item. **Change suppliers** opens a per-vegetable supplier selector; eligible suppliers must actively offer that product.
 2. Supplier choices and the itemized price quote are saved as `PENDING_APPROVAL`. The admin sees supplier identities; restaurant responses show prices but never supplier identities. No vendor receives the order yet.
-3. Restaurant owners and the approving branch manager can review the quote and total. Kitchen managers cannot access price fields from the API. For a single-branch restaurant, the owner approves; for a multi-branch restaurant, the order's branch manager approves.
+3. Restaurant owners and branch managers can review the quote and total. The restaurant owner can approve quotes for any branch. A branch manager can view and approve only orders for their own branch. Kitchen managers cannot access price fields from the API.
 4. Restaurant approval records the approving user and time, changes the status to `ASSIGNED`, and notifies only the suppliers assigned to items in that order. If an assignment changes later, the order returns to quote approval.
 
 ### 3.6 Vendor reports availability

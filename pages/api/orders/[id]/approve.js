@@ -27,14 +27,6 @@ export default async function handler(req, res) {
       return badRequest(res, "The admin must resolve every unavailable item before this quote can be approved.");
     }
 
-    const branchCount = await prisma.branch.count({ where: { restaurantId: order.restaurantId } });
-    if (branchCount > 1 && auth.user.role !== "BRANCH_MANAGER") {
-      return res.status(403).json({ error: "In a multi-branch restaurant, the branch manager approves this order." });
-    }
-    if (branchCount <= 1 && auth.user.role !== "RESTAURANT_OWNER") {
-      return res.status(403).json({ error: "Only the restaurant owner approves orders for a single-branch restaurant." });
-    }
-
     const approved = await prisma.$transaction(async tx => {
       const result = await tx.order.updateMany({
         where: { id: order.id, status: "PENDING_APPROVAL" },

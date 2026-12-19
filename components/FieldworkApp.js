@@ -960,6 +960,18 @@ export default function FieldworkApp({ user }) {
     if (approved) setQuoteReview(null);
   }
 
+  function canApproveRestaurantOrder() {
+    return user.role === "RESTAURANT_OWNER" || user.role === "BRANCH_MANAGER";
+  }
+
+  function openQuoteReview(order) {
+    setQuoteReview({
+      ...order,
+      canApprove: canApproveRestaurantOrder(),
+      approvalHint: ""
+    });
+  }
+
   async function approveProductRequest(productRequest) {
     await perform(() => request(`/api/admin/product-requests/${productRequest.id}/approve`, {
       method: "POST",
@@ -1385,15 +1397,28 @@ export default function FieldworkApp({ user }) {
   function orderHistory() {
     if (user.role === "ADMIN") return orderManagement();
     if (user.role === "VENDOR") return vendorOrders();
+    const mayConfirmReceipt = (user.role === "RESTAURANT_OWNER" && branchCount <= 1)
+      || (user.role === "BRANCH_MANAGER" && branchCount > 1);
+    const renderOrder = order => <div className="history-row" key={order.id}>
+      <div className="order-main"><strong>{order.reference} · {order.branch?.name ? `${order.branch.name} · ` : ""}{order.kitchen}</strong><small>{order.items.map(quantityText).join(", ")}{order.items.some(item => item.availability === "UNAVAILABLE") ? ` · Unavailable: ${order.items.filter(item => item.availability === "UNAVAILABLE").map(item => `${item.product.name}${item.unavailableNote ? ` (${item.unavailableNote})` : ""}`).join(", ")}` : ""}</small></div>
+      <div className="order-qty">{when(order.createdAt)}</div><button type="button" className="status-detail-trigger" onClick={() => setDispatchStatusOrder(order)} aria-label={`View dispatch details for order ${order.reference}`}><Badge status={order.status} /><span>View dispatch</span></button>
+      <div className="table-actions"><button className="button button-secondary button-small" onClick={() => showOrderHistory(order)}>History</button>{order.status === "PENDING_APPROVAL" && order.items.some(item => item.availability === "UNAVAILABLE" && item.vendorId) && <span className="table-sub">Waiting for admin to resolve unavailable products</span>}{order.status === "PENDING_APPROVAL" && !order.items.some(item => item.availability === "UNAVAILABLE" && item.vendorId) && ["RESTAURANT_OWNER", "BRANCH_MANAGER"].includes(user.role) && <button className="button button-primary button-small" onClick={() => openQuoteReview(order)} disabled={busy}>Review quote</button>}{order.status === "DISPATCHED" && mayConfirmReceipt && <button className="button button-primary button-small" onClick={() => markOrderReceived(order)} disabled={busy}>Confirm received</button>}{!["DISPATCHED", "RECEIVED", "CLOSED", "CANCELLED"].includes(order.status) && <><button className="button button-secondary button-small" onClick={() => startEdit(order)}>Edit</button><button className="button button-danger button-small" onClick={() => cancelOrder(order)} disabled={busy}>Cancel</button></>}</div>
+    </div>;
+    const branchOrderGroups = user.role === "RESTAURANT_OWNER"
+      ? [...orders.reduce((groups, order) => {
+        const branchName = order.branch?.name || "Other / no branch";
+        if (!groups.has(branchName)) groups.set(branchName, []);
+        groups.get(branchName).push(order);
+        return groups;
+      }, new Map())].sort(([left], [right]) => left.localeCompare(right))
+      : null;
     return <>
       {heading("Order history", "Track order status and update active requests.")}
-      <Panel title="All kitchen orders" subtitle="Previous quantities are remembered by kitchen.">
-        {orders.length ? <div className="order-list">{orders.map(order => <div className="history-row" key={order.id}>
-          <div className="order-main"><strong>{order.reference} · {order.branch?.name ? `${order.branch.name} · ` : ""}{order.kitchen}</strong><small>{order.items.map(quantityText).join(", ")}{order.items.some(item => item.availability === "UNAVAILABLE") ? ` · Unavailable: ${order.items.filter(item => item.availability === "UNAVAILABLE").map(item => `${item.product.name}${item.unavailableNote ? ` (${item.unavailableNote})` : ""}`).join(", ")}` : ""}</small></div>
-          <div className="order-qty">{when(order.createdAt)}</div><button type="button" className="status-detail-trigger" onClick={() => setDispatchStatusOrder(order)} aria-label={`View dispatch details for order ${order.reference}`}><Badge status={order.status} /><span>View dispatch</span></button>
-          <div className="table-actions"><button className="button button-secondary button-small" onClick={() => showOrderHistory(order)}>History</button>{order.status === "PENDING_APPROVAL" && order.items.some(item => item.availability === "UNAVAILABLE" && item.vendorId) && <span className="table-sub">Waiting for admin to resolve unavailable products</span>}{order.status === "PENDING_APPROVAL" && !order.items.some(item => item.availability === "UNAVAILABLE" && item.vendorId) && ((user.role === "RESTAURANT_OWNER" && branchCount <= 1) || (user.role === "BRANCH_MANAGER" && branchCount > 1)) && <button className="button button-primary button-small" onClick={() => setQuoteReview(order)} disabled={busy}>Review quote</button>}{order.status === "DISPATCHED" && ((user.role === "RESTAURANT_OWNER" && branchCount <= 1) || (user.role === "BRANCH_MANAGER" && branchCount > 1)) && <button className="button button-primary button-small" onClick={() => markOrderReceived(order)} disabled={busy}>Confirm received</button>}{!["DISPATCHED", "RECEIVED", "CLOSED", "CANCELLED"].includes(order.status) && <><button className="button button-secondary button-small" onClick={() => startEdit(order)}>Edit</button><button className="button button-danger button-small" onClick={() => cancelOrder(order)} disabled={busy}>Cancel</button></>}</div>
-        </div>)}</div> : <div className="empty-state">No orders yet. Create your first kitchen order.</div>}
-      </Panel>
+      {branchOrderGroups
+        ? orders.length
+          ? branchOrderGroups.map(([branchName, branchOrders]) => <Panel key={branchName} className="spaced-panel" title={`${branchName} · ${branchOrders.length} ${branchOrders.length === 1 ? "order" : "orders"}`} subtitle="Previous quantities are remembered by kitchen."><div className="order-list">{branchOrders.map(renderOrder)}</div></Panel>)
+          : <Panel title="Order history"><div className="empty-state">No orders yet. Create your first kitchen order.</div></Panel>
+        : <Panel title="All kitchen orders" subtitle="Previous quantities are remembered by kitchen.">{orders.length ? <div className="order-list">{orders.map(renderOrder)}</div> : <div className="empty-state">No orders yet. Create your first kitchen order.</div>}</Panel>}
     </>;
   }
 
@@ -2100,6 +2125,7 @@ export default function FieldworkApp({ user }) {
           <button type="button" className="modal-close" onClick={() => setQuoteReview(null)} disabled={busy} aria-label="Close quote">×</button>
         </div>
         <div className="quote-review-note">Check each quantity, unit price, and line total. Supplier identities are kept private.</div>
+        {quoteReview.approvalHint && <div className="quote-price-warning">{quoteReview.approvalHint}</div>}
         <div className="quote-items">
           <div className="quote-column-head"><span>Vegetable</span><span>Quantity</span><span>Price per unit</span><span>Line total</span></div>
           {quoteReview.items.map(item => (
@@ -2113,7 +2139,7 @@ export default function FieldworkApp({ user }) {
         </div>
         <div className="quote-total-card"><div><span>Order total</span><small>{quoteReview.items.length} {quoteReview.items.length === 1 ? "item" : "items"} · No vendor details shown</small></div><strong>{quoteReview.total !== null && quoteReview.total !== undefined ? `₹${quoteReview.total.toFixed(2)}` : "Not available"}</strong></div>
         {(quoteReview.total === null || quoteReview.total === undefined) && <div className="quote-price-warning">A complete total is not available for this order. Please contact the admin before approving.</div>}
-        <div className="quote-review-actions"><button type="button" className="button button-secondary" onClick={() => setQuoteReview(null)} disabled={busy}>Close</button><button type="button" className="button button-primary quote-approve-button" onClick={() => approveOrder(quoteReview)} disabled={busy}>Approve quote &amp; send to vendors</button></div>
+        <div className="quote-review-actions"><button type="button" className="button button-secondary" onClick={() => setQuoteReview(null)} disabled={busy}>Close</button>{quoteReview.canApprove && <button type="button" className="button button-primary quote-approve-button" onClick={() => approveOrder(quoteReview)} disabled={busy}>Approve quote &amp; send to vendors</button>}</div>
       </section></div>}
       {partnerEditForm && <div className="modal-backdrop partner-edit-backdrop" onClick={event => { if (event.target === event.currentTarget && !busy) setPartnerEditForm(null); }}>
         <form className="modal partner-edit-modal" onSubmit={savePartnerDetails} aria-labelledby="partner-edit-title">
