@@ -34,7 +34,7 @@ export default async function handler(req, res) {
         return badRequest(res, "This order is not ready for vendor availability review.");
       }
       const remainingItems = order.items.filter(item =>
-        item.vendorId === auth.user.vendorId && item.availability === "UNREVIEWED"
+        item.vendorId === auth.user.vendorId && item.availability === "UNREVIEWED" && !item.dispatchedAt
       );
       if (!remainingItems.length) return badRequest(res, "There are no unreviewed items left to mark available.");
       const nextStatus = order.items.some(item => item.availability === "UNAVAILABLE")
@@ -45,7 +45,8 @@ export default async function handler(req, res) {
           where: {
             orderId: order.id,
             vendorId: auth.user.vendorId,
-            availability: "UNREVIEWED"
+            availability: "UNREVIEWED",
+            dispatchedAt: null
           },
           data: { availability: "AVAILABLE", unavailableNote: "" }
         });
@@ -106,6 +107,7 @@ export default async function handler(req, res) {
       })
     ]);
     const item = order.items.find(candidate => candidate.id === parsed.data.itemId);
+    if (!item || item.dispatchedAt) return badRequest(res, "This item has already been dispatched and can no longer be updated.");
     const notificationSent = await notifyOrderSafely(parsed.data.available
       ? {
         orderId: order.id,

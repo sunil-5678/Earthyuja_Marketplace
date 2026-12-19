@@ -2,9 +2,8 @@ import { randomBytes } from "crypto";
 import { z } from "zod";
 import { methodNotAllowed, requireUser } from "../../../lib/auth";
 import { badRequest, serverError } from "../../../lib/api";
-import { getOrderStatus, mapOrder, resolveVendorId } from "../../../lib/orders";
+import { mapOrder, resolveVendorSequences } from "../../../lib/orders";
 import { notifyOrderSafely } from "../../../lib/notifications";
-import { buildPricedItems, PriceConfigurationError } from "../../../lib/pricing";
 import { prisma } from "../../../lib/prisma";
 import { isRestaurantRole } from "../../../lib/roles";
 
@@ -25,7 +24,7 @@ export default async function handler(req, res) {
   if (req.method === "GET") {
     try {
       const where = user.role === "VENDOR"
-        ? { status: { not: "PENDING_APPROVAL" }, items: { some: { vendorId: user.vendorId } } }
+        ? { status: { notIn: ["PENDING_ASSIGNMENT", "PENDING_APPROVAL"] }, items: { some: { vendorId: user.vendorId } } }
         : user.role === "KITCHEN_MANAGER"
           ? { restaurantId: user.restaurantId, kitchenId: user.kitchenId }
           : user.role === "BRANCH_MANAGER"
@@ -71,8 +70,17 @@ export default async function handler(req, res) {
       const productIds = parsed.data.items.map(item => item.productId);
       const products = await prisma.product.findMany({ where: { id: { in: productIds }, active: true }, select: { id: true, name: true, unit: true, emoji: true, categoryId: true } });
       if (products.length !== productIds.length) return badRequest(res, "One or more selected vegetables are unavailable.");
+      const vendorSequences = await resolveVendorSequences(
+        user.restaurantId,
+        branch?.id || null,
+        kitchen.id,
+        products
+      );
+      if (products.some(product => !vendorSequences.get(product.id)?.length)) {
+        return badRequest(res, "One or more vegetables are no longer available from the suppliers assigned to this category.");
+      }
       const productsById = new Map(products.map(product => [product.id, product]));
-      let orderItems = await Promise.all(parsed.data.items.map(async item => {
+      const orderItems = parsed.data.items.map(item => {
         const product = productsById.get(item.productId);
         return {
           productId: item.productId,
@@ -81,28 +89,10 @@ export default async function handler(req, res) {
           productEmoji: product.emoji,
           quantity: item.quantity,
           note: item.note,
-          vendorId: await resolveVendorId(user.restaurantId, branch?.id || null, kitchen.id, item.productId, product.categoryId)
+          vendorId: vendorSequences.get(item.productId)[0],
+          availability: "UNREVIEWED"
         };
-      }));
-      const allHaveVendors = orderItems.every(item => item.vendorId);
-      let pricesReady = false;
-      if (branch?.id && allHaveVendors) {
-        try {
-          const pricedGroups = await Promise.all([...new Set(orderItems.map(item => item.vendorId))].map(async vendorId => {
-            const group = orderItems.filter(item => item.vendorId === vendorId);
-            return buildPricedItems({ restaurantId: user.restaurantId, branchId: branch.id, vendorId, items: group });
-          }));
-          orderItems = pricedGroups.flat();
-          pricesReady = true;
-        } catch (error) {
-          if (!(error instanceof PriceConfigurationError)) throw error;
-          orderItems = orderItems.map(({ vendorId, ...item }) => item);
-        }
-      }
-      const status = !allHaveVendors || (branch?.id && !pricesReady)
-        ? "PENDING_ASSIGNMENT"
-        : branch?.id ? "PENDING_APPROVAL" : "ASSIGNED";
-      const assignedVendorIds = [...new Set(orderItems.map(item => item.vendorId).filter(Boolean))];
+      });
       const order = await prisma.order.create({
         data: {
           reference: `FW-${Date.now()}-${randomBytes(3).toString("hex").toUpperCase()}`,
@@ -110,12 +100,8 @@ export default async function handler(req, res) {
           branchId: branch?.id || null,
           kitchenId: kitchen.id,
           createdById: user.id,
-          status,
-          assignedVendorId: pricesReady && assignedVendorIds.length === 1
-            ? assignedVendorIds[0]
-            : !branch?.id && assignedVendorIds.length === 1 && orderItems.every(item => item.vendorId === assignedVendorIds[0])
-              ? assignedVendorIds[0]
-              : null,
+          status: "PENDING_ASSIGNMENT",
+          assignedVendorId: null,
           items: { create: orderItems },
           auditEvents: { create: { actorId: user.id, action: "ORDER_CREATED" } }
         }
@@ -125,15 +111,10 @@ export default async function handler(req, res) {
         eventType: "ORDER_CREATED",
         title: "New kitchen order",
         actorId: user.id,
-        audience: branch?.id ? ["ADMIN", "RESTAURANT"] : ["ADMIN", "RESTAURANT", "VENDOR"],
+        audience: ["ADMIN", "RESTAURANT"],
         message: {
-          ADMIN: `${order.reference} from ${kitchen.name} at ${kitchen.restaurant.name} is ready for review${status === "PENDING_ASSIGNMENT" ? " and needs vendor assignment or pricing" : status === "PENDING_APPROVAL" ? " and is awaiting restaurant approval" : ""}.`,
-          RESTAURANT: status === "PENDING_ASSIGNMENT"
-            ? `Order ${order.reference} was submitted and is waiting for vendor assignment or pricing.`
-            : status === "PENDING_APPROVAL"
-              ? `Order ${order.reference} was submitted with a price quote for your review.`
-              : `Order ${order.reference} was submitted.`,
-          VENDOR: `Order ${order.reference} has been assigned to your account. Open Orders to review the requested vegetables.`
+          ADMIN: `${order.reference} from ${kitchen.name} at ${kitchen.restaurant.name} is ready for vendor review and assignment.`,
+          RESTAURANT: `Order ${order.reference} was submitted and is awaiting administrator supplier assignment.`
         }
       });
       return res.status(201).json({ id: order.id, reference: order.reference, status: order.status, notificationWarning: !notificationSent });

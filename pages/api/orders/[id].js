@@ -1,11 +1,10 @@
 import { z } from "zod";
 import { methodNotAllowed, requireUser } from "../../../lib/auth";
 import { badRequest, serverError } from "../../../lib/api";
-import { getOrderStatus, recordAudit, resolveVendorId } from "../../../lib/orders";
+import { recordAudit, resolveVendorSequences } from "../../../lib/orders";
 import { notifyOrderSafely } from "../../../lib/notifications";
 import { prisma } from "../../../lib/prisma";
 import { isRestaurantRole } from "../../../lib/roles";
-import { buildPricedItems, PriceConfigurationError } from "../../../lib/pricing";
 
 const editOrderSchema = z.object({
   items: z.array(z.object({
@@ -41,7 +40,16 @@ export default async function handler(req, res) {
     const productsById = new Map(products.map(product => [product.id, product]));
 
     const oldItems = new Map(order.items.map(item => [item.productId, item]));
-    let items = await Promise.all(parsed.data.items.map(async item => ({
+    const vendorSequences = await resolveVendorSequences(
+      order.restaurantId,
+      order.branchId,
+      order.kitchenId,
+      products
+    );
+    if (products.some(product => !vendorSequences.get(product.id)?.length)) {
+      return badRequest(res, "One or more vegetables are no longer available from the suppliers assigned to this category.");
+    }
+    const items = parsed.data.items.map(item => ({
       ...item,
       ...(oldItems.has(item.productId)
         ? {
@@ -54,44 +62,17 @@ export default async function handler(req, res) {
           productUnit: productsById.get(item.productId).unit,
           productEmoji: productsById.get(item.productId).emoji
         }),
-      vendorId: oldItems.has(item.productId)
-        ? oldItems.get(item.productId).vendorId
-        : await resolveVendorId(order.restaurantId, order.branchId, order.kitchenId, item.productId, productsById.get(item.productId).categoryId),
+      vendorId: vendorSequences.get(item.productId)[0],
+      vendorPrice: null,
+      marginType: null,
+      marginValue: null,
+      discountType: null,
+      discountValue: null,
+      unitPrice: null,
       availability: "UNREVIEWED",
-      unavailableNote: ""
-    })));
-    let status;
-    if (order.branchId) {
-      try {
-        const pricedGroups = await Promise.all([...new Set(items.map(item => item.vendorId).filter(Boolean))].map(async vendorId => {
-          const group = items.filter(item => item.vendorId === vendorId);
-          return buildPricedItems({ restaurantId: order.restaurantId, branchId: order.branchId, vendorId, items: group });
-        }));
-        const pricedItems = pricedGroups.flat();
-        if (items.every(item => item.vendorId) && pricedItems.length === items.length) {
-          items = pricedItems.map(item => ({ ...item, availability: "UNREVIEWED", unavailableNote: "" }));
-          status = "PENDING_APPROVAL";
-        } else {
-          throw new PriceConfigurationError("A vendor and price quote are required for every item.");
-        }
-      } catch (error) {
-        if (!(error instanceof PriceConfigurationError)) throw error;
-        items = items.map(item => ({
-          ...item,
-          vendorId: null,
-          vendorPrice: null,
-          marginType: null,
-          marginValue: null,
-          discountType: null,
-          discountValue: null,
-          unitPrice: null
-        }));
-        status = "PENDING_ASSIGNMENT";
-      }
-    } else {
-      status = getOrderStatus(items);
-    }
-    const vendorIds = [...new Set(items.map(item => item.vendorId).filter(Boolean))];
+      unavailableNote: "",
+      dispatchedAt: null
+    }));
     await prisma.$transaction(async tx => {
       await tx.orderRevision.create({
         data: {
@@ -132,14 +113,15 @@ export default async function handler(req, res) {
               productUnit: item.productUnit,
               productEmoji: item.productEmoji,
               vendorId: item.vendorId,
-              vendorPrice: item.vendorPrice,
-              marginType: item.marginType,
-              marginValue: item.marginValue,
-              discountType: item.discountType,
-              discountValue: item.discountValue,
-              unitPrice: item.unitPrice,
+              vendorPrice: null,
+              marginType: null,
+              marginValue: null,
+              discountType: null,
+              discountValue: null,
+              unitPrice: null,
               availability: item.availability,
-              unavailableNote: item.unavailableNote
+              unavailableNote: item.unavailableNote,
+              dispatchedAt: null
             }
           });
         } else {
@@ -149,10 +131,10 @@ export default async function handler(req, res) {
       await tx.order.update({
         where: { id: order.id },
         data: {
-          status,
+          status: "PENDING_ASSIGNMENT",
           approvedById: null,
           approvedAt: null,
-          assignedVendorId: vendorIds.length === 1 && items.every(item => item.vendorId === vendorIds[0]) ? vendorIds[0] : null
+          assignedVendorId: null
         }
       });
       await recordAudit(tx, { orderId: order.id, actorId: auth.user.id, action: "ORDER_EDITED" });
@@ -162,15 +144,13 @@ export default async function handler(req, res) {
       eventType: "ORDER_EDITED",
       title: "Order updated",
       actorId: auth.user.id,
-      audience: order.branchId ? ["ADMIN", "RESTAURANT"] : ["ADMIN", "RESTAURANT", "VENDOR"],
-      additionalVendorIds: order.items.map(item => item.vendorId),
+      audience: ["ADMIN", "RESTAURANT"],
       message: {
-        ADMIN: `Order ${order.reference} was updated.`,
-        RESTAURANT: `Your kitchen order ${order.reference} was updated.`,
-        VENDOR: `Order ${order.reference} was updated. Open Orders to review the latest items and quantities.`
+        ADMIN: `Order ${order.reference} was updated and needs supplier review.`,
+        RESTAURANT: `Your kitchen order ${order.reference} was updated and is awaiting administrator supplier review.`
       }
     });
-    return res.status(200).json({ status, notificationWarning: !notificationSent });
+    return res.status(200).json({ status: "PENDING_ASSIGNMENT", notificationWarning: !notificationSent });
   } catch (error) {
     return serverError(res, error);
   }

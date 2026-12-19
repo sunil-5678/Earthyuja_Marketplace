@@ -20,6 +20,12 @@ export default async function handler(req, res) {
     });
     if (!order) return res.status(404).json({ error: "Order not found in your account." });
     if (order.status !== "PENDING_APPROVAL") return badRequest(res, "This order is not awaiting approval.");
+    const unresolvedUnavailableItems = await prisma.orderItem.count({
+      where: { orderId: order.id, availability: "UNAVAILABLE", vendorId: { not: null } }
+    });
+    if (unresolvedUnavailableItems) {
+      return badRequest(res, "The admin must resolve every unavailable item before this quote can be approved.");
+    }
 
     const branchCount = await prisma.branch.count({ where: { restaurantId: order.restaurantId } });
     if (branchCount > 1 && auth.user.role !== "BRANCH_MANAGER") {

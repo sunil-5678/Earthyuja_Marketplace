@@ -61,6 +61,8 @@ model Restaurant {
   id              String             @id @default(cuid())
   name            String
   location        String             @default("")
+  city            String             @default("")
+  pincode         String             @default("")
   phone           String             @default("")
   email           String?
   createdAt       DateTime           @default(now())
@@ -68,8 +70,10 @@ model Restaurant {
   branches        Branch[]
   users           User[]
   assignments     VendorAssignment[]
+  categoryVisibility CategoryVisibility[]
   orders          Order[]
   productRequests ProductRequest[]
+  kitchenListItems KitchenListItem[]
   priceRules      PriceRule[]
 }
 
@@ -83,7 +87,9 @@ model Branch {
   kitchens     Kitchen[]
   users        User[]
   assignments  VendorAssignment[]
+  categoryVisibility CategoryVisibility[]
   orders       Order[]
+  kitchenListItems KitchenListItem[]
   priceRules   PriceRule[]
   createdAt    DateTime           @default(now())
 
@@ -99,8 +105,10 @@ model Kitchen {
   branchId     String?
   branch       Branch?            @relation(fields: [branchId], references: [id], onDelete: Cascade)
   assignments  VendorAssignment[]
+  categoryVisibility CategoryVisibility[]
   orders       Order[]
   users        User[]
+  kitchenListItems KitchenListItem[]
 
   @@unique([branchId, name])
   @@index([restaurantId])
@@ -111,6 +119,8 @@ model Vendor {
   id             String             @id @default(cuid())
   name           String
   location       String             @default("")
+  city           String             @default("")
+  pincode        String             @default("")
   phone          String             @default("")
   email          String?
   createdAt      DateTime           @default(now())
@@ -146,6 +156,7 @@ model User {
   revisions               OrderRevision[]      @relation("RevisionActor")
   productRequests         ProductRequest[]     @relation("ProductRequestCreator")
   reviewedProductRequests ProductRequest[]     @relation("ProductRequestReviewer")
+  createdKitchenListItems KitchenListItem[]    @relation("KitchenListItemCreator")
   notifications           Notification[]
   reviewedSignups         SignupRequest[]      @relation("SignupReviewer")
   approvedSignup          SignupRequest?       @relation("SignupApprovedUser")
@@ -190,6 +201,7 @@ model ProductCategory {
   products      Product[]
   priceRules    PriceRule[]
   assignments   VendorAssignment[]
+  visibilityRules CategoryVisibility[]
   vendorMargins VendorMargin[]
   createdAt     DateTime           @default(now())
 }
@@ -207,6 +219,7 @@ model Product {
   assignments     VendorAssignment[]
   orderItems      OrderItem[]
   productRequests ProductRequest[]
+  kitchenListItems KitchenListItem[]
   vendorProducts  VendorProduct[]
   priceRules      PriceRule[]
   vendorMargins   VendorMargin[]
@@ -280,12 +293,30 @@ model VendorAssignment {
   product      Product?         @relation(fields: [productId], references: [id], onDelete: Cascade)
   vendorId     String
   vendor       Vendor           @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  priority     Int              @default(0)
   inherited    Boolean          @default(false)
   createdAt    DateTime         @default(now())
 
   @@index([restaurantId, branchId, kitchenId, productId])
   @@index([restaurantId, branchId, kitchenId, categoryId])
   @@index([vendorId])
+}
+
+model CategoryVisibility {
+  id           String         @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant     @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  branchId     String?
+  branch       Branch?        @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  kitchenId    String?
+  kitchen      Kitchen?       @relation(fields: [kitchenId], references: [id], onDelete: Cascade)
+  categoryId   String
+  category     ProductCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  enabled      Boolean        @default(true)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  @@index([restaurantId, branchId, kitchenId, categoryId])
 }
 
 model Order {
@@ -339,6 +370,7 @@ model OrderItem {
   note                String               @default("")
   availability        AvailabilityStatus   @default(UNREVIEWED)
   unavailableNote     String               @default("")
+  dispatchedAt        DateTime?
   availabilityReports AvailabilityReport[]
 
   @@unique([orderId, productId])
@@ -407,6 +439,30 @@ model ProductRequest {
 
   @@index([restaurantId, status, createdAt])
   @@index([createdById, createdAt])
+}
+
+model KitchenListItem {
+  id           String     @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  branchId     String?
+  branch       Branch?    @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  kitchenId    String
+  kitchen      Kitchen    @relation(fields: [kitchenId], references: [id], onDelete: Cascade)
+  productId    String?
+  product      Product?   @relation(fields: [productId], references: [id], onDelete: SetNull)
+  productName  String
+  categoryName String
+  unit         String     @default("")
+  sourceVendorName  String?
+  sourceVendorPhone String?
+  createdById  String?
+  createdBy    User?      @relation("KitchenListItemCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([restaurantId, branchId, kitchenId])
+  @@index([kitchenId, createdAt])
 }
 
 model Notification {
